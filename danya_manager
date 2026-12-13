@@ -1,0 +1,837 @@
+# -*- coding: utf-8 -*-
+"""ДАНЯ МЕНЕДЖЕР — телеграм-подобный мессенджер с регистрацией.
+
+Экраны:
+1. Регистрация / Вход (аккаунты хранятся в accounts.json, пароли хэшируются)
+2. Главное окно: чаты, пузыри сообщений, авто-ответы, редактирование
+Данные каждого пользователя хранятся отдельно: chats_<username>.json
+"""
+
+import hashlib
+import json
+import os
+import random
+import re
+import secrets
+import tkinter as tk
+from datetime import datetime
+from tkinter import messagebox
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ACCOUNTS_FILE = os.path.join(BASE_DIR, "accounts.json")
+LEGACY_FILE = os.path.join(BASE_DIR, "data.json")
+
+APP_NAME = "ДАНЯ МЕНЕДЖЕР"
+
+C = {
+    "sidebar": "#17212b",
+    "sidebar_sel": "#2b5278",
+    "chat_bg": "#0e1621",
+    "own": "#2b5278",
+    "incoming": "#182533",
+    "accent": "#5288c1",
+    "text": "#f5f5f5",
+    "muted": "#7d8b99",
+    "input_bg": "#17212b",
+    "green": "#4fae4e",
+    "red": "#e05a5a",
+}
+
+AVATAR_COLORS = ["#e17076", "#7bc862", "#65aadd", "#a695e7",
+                 "#ee7aae", "#6ec9cb", "#f5a623", "#e8836b"]
+
+REPLIES = [
+    "Привет! 👋", "Как дела?", "Понял, спасибо!", "Ага 😄",
+    "Давай потом обсудим", "Отлично!", "Скинь подробности",
+    "Я на связи", "Хорошо, договорились 👍", "Интересно, расскажи больше",
+    "Лол 😂", "Сейчас посмотрю",
+]
+
+USERNAME_RE = re.compile(r"^[A-Za-zА-Яа-яЁё0-9_]{3,20}$")
+
+
+# ---------- Аккаунты ----------
+def load_accounts():
+    if os.path.exists(ACCOUNTS_FILE):
+        try:
+            with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except (json.JSONDecodeError, OSError):
+            pass
+    return {"users": {}}
+
+
+def save_accounts(data):
+    with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def hash_password(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
+                               salt.encode("utf-8"), 100_000).hex()
+
+
+def register_user(username, password):
+    """Возвращает (ok, ошибка)."""
+    accounts = load_accounts()
+    if username in accounts["users"]:
+        return False, "Это имя уже занято"
+    salt = secrets.token_hex(16)
+    accounts["users"][username] = {
+        "salt": salt,
+        "hash": hash_password(password, salt),
+        "created": datetime.now().strftime("%d.%m.%Y %H:%M"),
+    }
+    save_accounts(accounts)
+    # Переносим старые данные (если были до регистрации)
+    target = chats_file(username)
+    if not os.path.exists(target) and os.path.exists(LEGACY_FILE):
+        try:
+            with open(LEGACY_FILE, "r", encoding="utf-8") as f:
+                raw = f.read()
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(raw)
+        except OSError:
+            pass
+    return True, ""
+
+
+def auth_user(username, password):
+    accounts = load_accounts()
+    user = accounts["users"].get(username)
+    if not user:
+        return False, "Пользователь не найден"
+    if hash_password(password, user["salt"]) != user["hash"]:
+        return False, "Неверный пароль"
+    return True, ""
+
+
+def chats_file(username):
+    # Кириллица хэшируется, чтобы пользователи не делили один файл
+    if re.fullmatch(r"[A-Za-z0-9_]+", username):
+        safe = username
+    else:
+        safe = "u" + hashlib.sha256(
+            username.encode("utf-8")).hexdigest()[:20]
+    return os.path.join(BASE_DIR, f"chats_{safe}.json")
+
+
+# ---------- Данные чатов ----------
+def load_data(username):
+    path = chats_file(username)
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and "chats" in data:
+                return data
+        except (json.JSONDecodeError, OSError):
+            pass
+    return {"chats": [], "next_id": 1}
+
+
+def save_data(username, data):
+    with open(chats_file(username), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def now_time():
+    return datetime.now().strftime("%H:%M")
+
+
+def now_date():
+    return datetime.now().strftime("%d.%m.%Y")
+
+
+def truncate(text, n=28):
+    return text if len(text) <= n else text[:n - 1] + "…"
+
+
+# ---------- Диалоги ----------
+class InputDialog(tk.Toplevel):
+    def __init__(self, master, title, fields, values=None):
+        super().__init__(master)
+        self.title(title)
+        self.resizable(False, False)
+        self.configure(bg=C["sidebar"])
+        self.transient(master)
+        self.grab_set()
+        self.result = None
+        values = values or [""] * len(fields)
+
+        body = tk.Frame(self, bg=C["sidebar"], padx=24, pady=18)
+        body.pack(fill="both", expand=True)
+        self.vars = []
+        for label, val in zip(fields, values):
+            tk.Label(body, text=label, font=("Segoe UI", 10, "bold"),
+                     bg=C["sidebar"], fg=C["muted"], anchor="w",
+                     ).pack(fill="x", pady=(0, 3))
+            var = tk.StringVar(value=val)
+            self.vars.append(var)
+            tk.Entry(body, textvariable=var, font=("Segoe UI", 12),
+                     relief="flat", bg="#0e1621", fg=C["text"],
+                     insertbackground=C["text"],
+                     ).pack(fill="x", ipady=6, pady=(0, 12))
+
+        btns = tk.Frame(body, bg=C["sidebar"])
+        btns.pack(fill="x", pady=(4, 0))
+        tk.Button(btns, text="Отмена", font=("Segoe UI", 10),
+                  bg="#0e1621", fg=C["muted"], relief="flat",
+                  cursor="hand2",
+                  command=self.destroy).pack(side="right", padx=(10, 0),
+                                             ipady=3, ipadx=14)
+        tk.Button(btns, text="OK", font=("Segoe UI", 10, "bold"),
+                  bg=C["accent"], fg="white", relief="flat", cursor="hand2",
+                  command=self._ok).pack(side="right", ipady=3, ipadx=20)
+        self.bind("<Return>", lambda e: self._ok())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.after(60, self.focus_force)
+
+    def _ok(self):
+        self.result = [v.get().strip() for v in self.vars]
+        self.destroy()
+
+
+class EditTextDialog(tk.Toplevel):
+    def __init__(self, master, title, value=""):
+        super().__init__(master)
+        self.title(title)
+        self.resizable(False, False)
+        self.configure(bg=C["sidebar"])
+        self.transient(master)
+        self.grab_set()
+        self.result = None
+
+        body = tk.Frame(self, bg=C["sidebar"], padx=24, pady=18)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="Текст сообщения:", font=("Segoe UI", 10, "bold"),
+                 bg=C["sidebar"], fg=C["muted"], anchor="w",
+                 ).pack(fill="x", pady=(0, 6))
+        self.text = tk.Text(body, font=("Segoe UI", 12), width=44, height=6,
+                            wrap="word", relief="flat", bg="#0e1621",
+                            fg=C["text"], insertbackground=C["text"])
+        self.text.pack(fill="both", expand=True)
+        self.text.insert("1.0", value)
+        self.text.focus_set()
+
+        btns = tk.Frame(body, bg=C["sidebar"])
+        btns.pack(fill="x", pady=(12, 0))
+        tk.Button(btns, text="Отмена", font=("Segoe UI", 10),
+                  bg="#0e1621", fg=C["muted"], relief="flat", cursor="hand2",
+                  command=self.destroy).pack(side="right", padx=(10, 0),
+                                             ipady=3, ipadx=14)
+        tk.Button(btns, text="Сохранить", font=("Segoe UI", 10, "bold"),
+                  bg=C["accent"], fg="white", relief="flat", cursor="hand2",
+                  command=self._ok).pack(side="right", ipady=3, ipadx=14)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    def _ok(self):
+        self.result = self.text.get("1.0", "end").strip()
+        self.destroy()
+
+
+# ---------- Экран регистрации/входа ----------
+class AuthApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(APP_NAME)
+        self.geometry("420x540")
+        self.resizable(False, False)
+        self.configure(bg=C["chat_bg"])
+        self._build()
+
+    def _build(self):
+        tk.Label(self, text="✈ " + APP_NAME, font=("Segoe UI", 22, "bold"),
+                 bg=C["chat_bg"], fg=C["accent"], pady=18).pack(fill="x")
+        tk.Label(self, text="общайся с друзьями", font=("Segoe UI", 10),
+                 bg=C["chat_bg"], fg=C["muted"]).pack(pady=(0, 18))
+
+        # Переключатель Вход / Регистрация
+        tabs = tk.Frame(self, bg=C["chat_bg"])
+        tabs.pack(fill="x", padx=40)
+        self.tab_login = tk.Button(tabs, text="Вход", font=("Segoe UI", 11, "bold"),
+                                   relief="flat", cursor="hand2",
+                                   command=lambda: self.show("login"))
+        self.tab_login.pack(side="left", fill="x", expand=True, ipady=7)
+        self.tab_reg = tk.Button(tabs, text="Регистрация",
+                                 font=("Segoe UI", 11, "bold"),
+                                 relief="flat", cursor="hand2",
+                                 command=lambda: self.show("register"))
+        self.tab_reg.pack(side="right", fill="x", expand=True, ipady=7)
+
+        self.body = tk.Frame(self, bg=C["chat_bg"])
+        self.body.pack(fill="both", expand=True, padx=40, pady=(16, 0))
+
+        self.status = tk.Label(self, text="", font=("Segoe UI", 10),
+                               bg=C["chat_bg"], fg=C["red"])
+        self.status.pack(pady=(4, 0))
+
+        self.mode = None
+        self.show("login")
+
+    def show(self, mode):
+        self.mode = mode
+        for w in self.body.winfo_children():
+            w.destroy()
+        self.status.configure(text="")
+
+        for btn, m in ((self.tab_login, "login"), (self.tab_reg, "register")):
+            active = m == mode
+            btn.configure(
+                bg=C["accent"] if active else "#111a24",
+                fg="white" if active else C["muted"])
+
+        def field(label, secret=False):
+            tk.Label(self.body, text=label, font=("Segoe UI", 10, "bold"),
+                     bg=C["chat_bg"], fg=C["muted"], anchor="w",
+                     ).pack(fill="x", pady=(0, 3))
+            e = tk.Entry(self.body, font=("Segoe UI", 13), relief="flat",
+                         bg=C["sidebar"], fg=C["text"],
+                         insertbackground=C["text"], show="•" if secret else "")
+            e.pack(fill="x", ipady=8, pady=(0, 14))
+            return e
+
+        self.e_user = field("Имя пользователя")
+        self.e_pass = field("Пароль", secret=True)
+
+        if mode == "register":
+            self.e_pass2 = field("Повторите пароль", secret=True)
+            tk.Button(self.body, text="Создать аккаунт",
+                      font=("Segoe UI", 12, "bold"), bg=C["accent"],
+                      fg="white", relief="flat", cursor="hand2",
+                      command=self.do_register,
+                      ).pack(fill="x", ipady=8, pady=(4, 10))
+            tk.Label(self.body, text="Уже есть аккаунт? Войти",
+                     font=("Segoe UI", 10), bg=C["chat_bg"],
+                     fg=C["accent"], cursor="hand2",
+                     ).pack(pady=(2, 0))
+        else:
+            self.e_pass2 = None
+            tk.Button(self.body, text="Войти",
+                      font=("Segoe UI", 12, "bold"), bg=C["accent"],
+                      fg="white", relief="flat", cursor="hand2",
+                      command=self.do_login,
+                      ).pack(fill="x", ipady=8, pady=(4, 10))
+            tk.Label(self.body, text="Нет аккаунта? Зарегистрироваться",
+                     font=("Segoe UI", 10), bg=C["chat_bg"],
+                     fg=C["accent"], cursor="hand2",
+                     ).pack(pady=(2, 0))
+
+        # клики по ссылкам-переключателям
+        for child in self.body.winfo_children():
+            if isinstance(child, tk.Label) and child.cget("cursor") == "hand2":
+                child.bind("<Button-1>",
+                           lambda e, m=("register" if mode == "login"
+                                        else "login"): self.show(m))
+
+        self.e_user.focus_set()
+        self.bind("<Return>", lambda e: self.do_register()
+                  if mode == "register" else self.do_login())
+
+    def do_register(self):
+        username = self.e_user.get().strip()
+        password = self.e_pass.get()
+        password2 = self.e_pass2.get()
+        if not USERNAME_RE.match(username):
+            self.status.configure(
+                text="Имя: 3-20 симв. (буквы, цифры, _)")
+            return
+        if len(password) < 4:
+            self.status.configure(text="Пароль: минимум 4 символа")
+            return
+        if password != password2:
+            self.status.configure(text="Пароли не совпадают")
+            return
+        ok, err = register_user(username, password)
+        if not ok:
+            self.status.configure(text=err)
+            return
+        self.open_main(username)
+
+    def do_login(self):
+        username = self.e_user.get().strip()
+        password = self.e_pass.get()
+        if not username or not password:
+            self.status.configure(text="Заполните все поля")
+            return
+        ok, err = auth_user(username, password)
+        if not ok:
+            self.status.configure(text=err)
+            return
+        self.open_main(username)
+
+    def open_main(self, username):
+        main = MainApp(username)
+        main.protocol("WM_DELETE_WINDOW", lambda: self.destroy())
+        self.withdraw()
+
+
+# ---------- Главное окно ----------
+class MainApp(tk.Tk):
+    def __init__(self, username):
+        super().__init__()
+        self.username = username
+        self.title(f"{APP_NAME} — {username}")
+        self.geometry("1000x650")
+        self.minsize(760, 480)
+        self.configure(bg=C["chat_bg"])
+
+        self.data = load_data(username)
+        self.current_id = None
+        self.typing_job = None
+
+        self._build_ui()
+        self.render_chat_list()
+        if self.data["chats"]:
+            self.select_chat(self.data["chats"][0]["id"])
+
+    # ---------- Интерфейс ----------
+    def _build_ui(self):
+        sidebar = tk.Frame(self, bg=C["sidebar"], width=300)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+
+        head = tk.Frame(sidebar, bg=C["sidebar"])
+        head.pack(fill="x", padx=12, pady=(12, 6))
+        tk.Label(head, text="✈ " + APP_NAME, font=("Segoe UI", 13, "bold"),
+                 bg=C["sidebar"], fg=C["text"]).pack(side="left")
+        tk.Button(head, text="⎋", font=("Segoe UI", 13, "bold"),
+                  bg=C["sidebar"], fg=C["muted"], relief="flat",
+                  cursor="hand2", command=self.logout,
+                  ).pack(side="right", padx=(6, 0))
+        tk.Button(head, text="+", font=("Segoe UI", 16, "bold"),
+                  bg=C["sidebar"], fg=C["accent"], relief="flat",
+                  cursor="hand2", command=self.add_chat).pack(side="right")
+
+        tk.Label(sidebar, text=f"👤 {self.username}",
+                 font=("Segoe UI", 10), bg=C["sidebar"], fg=C["muted"],
+                 anchor="w").pack(fill="x", padx=14, pady=(0, 6))
+
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *a: self.render_chat_list())
+        tk.Entry(sidebar, textvariable=self.search_var,
+                 font=("Segoe UI", 11), relief="flat", bg="#0e1621",
+                 fg=C["text"], insertbackground=C["text"],
+                 ).pack(fill="x", padx=12, ipady=7, pady=(0, 8))
+
+        self.list_canvas = tk.Canvas(sidebar, bg=C["sidebar"],
+                                     highlightthickness=0, bd=0)
+        list_sb = tk.Scrollbar(sidebar, orient="vertical",
+                               command=self.list_canvas.yview)
+        self.list_canvas.configure(yscrollcommand=list_sb.set)
+        list_sb.pack(side="right", fill="y", padx=(0, 2))
+        self.list_canvas.pack(fill="both", expand=True, padx=(4, 0))
+        self.list_inner = tk.Frame(self.list_canvas, bg=C["sidebar"])
+        self.list_win = self.list_canvas.create_window(
+            (0, 0), window=self.list_inner, anchor="nw")
+        self.list_inner.bind("<Configure>", lambda e: self.list_canvas.configure(
+            scrollregion=self.list_canvas.bbox("all")))
+        self.list_canvas.bind("<Configure>", lambda e: self.list_canvas.itemconfigure(
+            self.list_win, width=e.width))
+        self._bind_wheel(self.list_canvas)
+
+        main = tk.Frame(self, bg=C["chat_bg"])
+        main.pack(side="right", fill="both", expand=True)
+
+        self.header = tk.Frame(main, bg=C["sidebar"], height=56)
+        self.header.pack(fill="x")
+        self.header.pack_propagate(False)
+        self.h_avatar = tk.Canvas(self.header, width=40, height=40,
+                                  bg=C["sidebar"], highlightthickness=0)
+        self.h_avatar.pack(side="left", padx=(14, 10), pady=8)
+        self.h_name = tk.Label(self.header, text="Выберите чат",
+                               font=("Segoe UI", 12, "bold"),
+                               bg=C["sidebar"], fg=C["text"], anchor="w")
+        self.h_name.pack(side="left", fill="x", expand=True)
+        self.h_status = tk.Label(self.header, text="", font=("Segoe UI", 9),
+                                 bg=C["sidebar"], fg=C["muted"])
+        self.h_status.pack(side="right", padx=16)
+
+        self.msg_canvas = tk.Canvas(main, bg=C["chat_bg"],
+                                    highlightthickness=0, bd=0)
+        msg_sb = tk.Scrollbar(main, orient="vertical",
+                              command=self.msg_canvas.yview)
+        self.msg_canvas.configure(yscrollcommand=msg_sb.set)
+        msg_sb.pack(side="right", fill="y")
+        self.msg_canvas.pack(fill="both", expand=True)
+        self.msg_inner = tk.Frame(self.msg_canvas, bg=C["chat_bg"])
+        self.msg_win = self.msg_canvas.create_window(
+            (0, 0), window=self.msg_inner, anchor="nw")
+        self.msg_inner.bind("<Configure>", lambda e: self.msg_canvas.configure(
+            scrollregion=self.msg_canvas.bbox("all")))
+        self.msg_canvas.bind("<Configure>", self._on_msg_resize)
+        self._bind_wheel(self.msg_canvas)
+
+        input_bar = tk.Frame(main, bg=C["input_bg"], height=56)
+        input_bar.pack(fill="x")
+        input_bar.pack_propagate(False)
+        self.msg_entry = tk.Entry(input_bar, font=("Segoe UI", 12),
+                                  relief="flat", bg="#0e1621", fg=C["text"],
+                                  insertbackground=C["text"])
+        self.msg_entry.pack(side="left", fill="both", expand=True,
+                            padx=(14, 8), ipady=6, pady=10)
+        self.msg_entry.bind("<Return>", lambda e: self.send())
+        tk.Button(input_bar, text="➤", font=("Segoe UI", 14, "bold"),
+                  bg=C["input_bg"], fg=C["accent"], relief="flat",
+                  cursor="hand2", command=self.send,
+                  ).pack(side="right", padx=(0, 16))
+
+    def _on_msg_resize(self, event):
+        self.msg_canvas.itemconfigure(self.msg_win, width=event.width)
+        wrap = max(200, min(460, event.width - 170))
+        for w in self.msg_inner.winfo_children():
+            for child in w.winfo_children():
+                if isinstance(child, tk.Label) and hasattr(child, "is_msg"):
+                    child.configure(wraplength=wrap)
+
+    def _bind_wheel(self, canvas):
+        def _wheel(event):
+            if canvas.yview() != (0.0, 1.0):
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        canvas.bind("<MouseWheel>", _wheel)
+        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", _wheel))
+        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+
+    def save(self):
+        save_data(self.username, self.data)
+
+    def logout(self):
+        if self.typing_job:
+            self.after_cancel(self.typing_job)
+        auth = AuthApp()
+        auth.protocol("WM_DELETE_WINDOW", lambda: self.destroy())
+        self.withdraw()
+
+    # ---------- Чаты ----------
+    def chat_by_id(self, cid):
+        for c in self.data["chats"]:
+            if c["id"] == cid:
+                return c
+        return None
+
+    def render_chat_list(self):
+        for child in self.list_inner.winfo_children():
+            child.destroy()
+        q = self.search_var.get().strip().lower()
+        chats = sorted(self.data["chats"],
+                       key=lambda c: c["messages"][-1]["stamp"]
+                       if c["messages"] else 0, reverse=True)
+        shown = 0
+        for chat in chats:
+            if q and q not in chat["name"].lower() \
+                    and q not in chat.get("phone", "").lower():
+                continue
+            shown += 1
+            self._make_chat_item(chat)
+        if shown == 0:
+            tk.Label(self.list_inner, text="Нет чатов\nнажмите +",
+                     font=("Segoe UI", 11), bg=C["sidebar"], fg=C["muted"],
+                     justify="center", pady=30).pack(fill="x")
+        self.list_inner.update_idletasks()
+        self.list_canvas.configure(scrollregion=self.list_canvas.bbox("all"))
+
+    def _make_chat_item(self, chat):
+        selected = chat["id"] == self.current_id
+        bg = C["sidebar_sel"] if selected else C["sidebar"]
+        item = tk.Frame(self.list_inner, bg=bg, cursor="hand2")
+        item.pack(fill="x", padx=4, pady=1)
+
+        av = tk.Canvas(item, width=44, height=44, bg=bg,
+                       highlightthickness=0)
+        av.create_oval(2, 2, 42, 42, fill=chat.get("color", AVATAR_COLORS[0]),
+                       outline="")
+        av.create_text(22, 22, text=chat["name"][:1].upper(),
+                       fill="white", font=("Segoe UI", 15, "bold"))
+        av.grid(row=0, column=0, rowspan=2, padx=(8, 10), pady=8)
+
+        last = chat["messages"][-1] if chat["messages"] else None
+        time_txt = ""
+        if last:
+            time_txt = now_time() if last["date"] == now_date() \
+                else last["date"][:5]
+
+        tk.Label(item, text=chat["name"], font=("Segoe UI", 11, "bold"),
+                 bg=bg, fg=C["text"], anchor="w",
+                 ).grid(row=0, column=1, sticky="w", pady=(8, 0))
+        tk.Label(item, text=time_txt, font=("Segoe UI", 8),
+                 bg=bg, fg=C["muted"], anchor="e",
+                 ).grid(row=0, column=2, sticky="e", padx=(6, 12),
+                        pady=(9, 0))
+
+        if last:
+            prefix = "Вы: " if last["from"] == "me" else ""
+            preview = truncate(prefix + last["text"], 26)
+        else:
+            preview = "Нет сообщений"
+        unread = chat.get("unread", 0)
+        pv = tk.Label(item, text=preview, font=("Segoe UI", 9),
+                      bg=bg, fg=C["muted"], anchor="w")
+        pv.grid(row=1, column=1, sticky="w", pady=(0, 8))
+        if unread and not selected:
+            tk.Label(item, text=str(unread), font=("Segoe UI", 8, "bold"),
+                     bg=C["green"], fg="white", padx=6,
+                     ).grid(row=1, column=2, sticky="e", padx=(6, 12),
+                            pady=(0, 8))
+        else:
+            tk.Label(item, text="", bg=bg).grid(row=1, column=2,
+                                                padx=(6, 12), pady=(0, 8))
+
+        for w in (item, av, pv):
+            w.bind("<Button-1>", lambda e, cid=chat["id"]: self.select_chat(cid))
+            w.bind("<Button-3>", lambda e, cid=chat["id"]: self.chat_menu(e, cid))
+
+    def add_chat(self):
+        dlg = InputDialog(self, "Новый чат",
+                          ["Имя контакта:", "Номер телефона (необязательно):"])
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        name = dlg.result[0]
+        if not name:
+            return
+        if any(c["name"].lower() == name.lower()
+               for c in self.data["chats"]):
+            messagebox.showwarning("Внимание", "Чат с таким именем уже есть!")
+            return
+        chat = {
+            "id": self.data["next_id"],
+            "name": name,
+            "phone": dlg.result[1],
+            "color": AVATAR_COLORS[self.data["next_id"] % len(AVATAR_COLORS)],
+            "unread": 0,
+            "messages": [],
+        }
+        self.data["next_id"] += 1
+        self.data["chats"].append(chat)
+        self.save()
+        self.render_chat_list()
+        self.select_chat(chat["id"])
+
+    def chat_menu(self, event, cid):
+        chat = self.chat_by_id(cid)
+        if not chat:
+            return
+        menu = tk.Menu(self, tearoff=0, bg=C["sidebar"], fg=C["text"],
+                       activebackground=C["sidebar_sel"],
+                       font=("Segoe UI", 10))
+        menu.add_command(label="✏ Переименовать",
+                         command=lambda: self.rename_chat(chat))
+        menu.add_command(label="🗑 Удалить чат",
+                         command=lambda: self.delete_chat(chat))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def rename_chat(self, chat):
+        dlg = InputDialog(self, "Переименовать чат", ["Имя:"],
+                          [chat["name"]])
+        self.wait_window(dlg)
+        if not dlg.result or not dlg.result[0]:
+            return
+        chat["name"] = dlg.result[0]
+        self.save()
+        self.render_chat_list()
+        if chat["id"] == self.current_id:
+            self._update_header(chat)
+
+    def delete_chat(self, chat):
+        if not messagebox.askyesno("Подтверждение",
+                                   f"Удалить чат «{chat['name']}»?"):
+            return
+        self.data["chats"].remove(chat)
+        self.save()
+        if chat["id"] == self.current_id:
+            self.current_id = None
+            self._clear_main()
+        self.render_chat_list()
+
+    # ---------- Сообщения ----------
+    def select_chat(self, cid):
+        chat = self.chat_by_id(cid)
+        if not chat:
+            return
+        self.current_id = cid
+        if chat.get("unread"):
+            chat["unread"] = 0
+            self.save()
+        self._update_header(chat)
+        self.render_messages()
+        self.render_chat_list()
+        self.msg_entry.focus_set()
+
+    def _update_header(self, chat):
+        self.h_avatar.delete("all")
+        self.h_avatar.create_oval(2, 2, 38, 38,
+                                  fill=chat.get("color", AVATAR_COLORS[0]),
+                                  outline="")
+        self.h_avatar.create_text(20, 20, text=chat["name"][:1].upper(),
+                                  fill="white",
+                                  font=("Segoe UI", 14, "bold"))
+        self.h_name.configure(text=chat["name"])
+        self.h_status.configure(text=chat.get("phone") or "в сети")
+
+    def _clear_main(self):
+        for child in self.msg_inner.winfo_children():
+            child.destroy()
+        self.h_name.configure(text="Выберите чат")
+        self.h_status.configure(text="")
+        self.h_avatar.delete("all")
+
+    def render_messages(self):
+        chat = self.chat_by_id(self.current_id)
+        if not chat:
+            self._clear_main()
+            return
+        for child in self.msg_inner.winfo_children():
+            child.destroy()
+
+        wrap = max(200, min(460, self.msg_canvas.winfo_width() - 170))
+        last_date = None
+        for idx, m in enumerate(chat["messages"]):
+            if m["date"] != last_date:
+                last_date = m["date"]
+                sep = tk.Frame(self.msg_inner, bg=C["chat_bg"])
+                sep.pack(fill="x", pady=8)
+                lbl = tk.Label(sep, text=self._date_label(m["date"]),
+                               font=("Segoe UI", 9), bg="#182533",
+                               fg=C["muted"], padx=10, pady=2)
+                lbl.pack(anchor="center")
+
+            own = m["from"] == "me"
+            row = tk.Frame(self.msg_inner, bg=C["chat_bg"])
+            row.pack(fill="x", padx=12, pady=2)
+
+            bubble = tk.Frame(row, bg=C["own"] if own else C["incoming"])
+            bubble.pack(side="right" if own else "left")
+
+            text_lbl = tk.Label(bubble, text=m["text"], font=("Segoe UI", 11),
+                                bg=C["own"] if own else C["incoming"],
+                                fg=C["text"], wraplength=wrap,
+                                justify="left", padx=10, pady=(6, 0),
+                                anchor="w")
+            text_lbl.is_msg = True
+            text_lbl.pack(fill="x")
+
+            time_row = tk.Frame(bubble,
+                                bg=C["own"] if own else C["incoming"])
+            time_row.pack(fill="x", padx=10, pady=(0, 5))
+            time_txt = m["time"] + (" ✏" if m.get("edited") else "")
+            tk.Label(time_row, text=time_txt, font=("Segoe UI", 8),
+                     bg=C["own"] if own else C["incoming"],
+                     fg="#9db2c5" if own else C["muted"],
+                     ).pack(side="right")
+
+            for w in (bubble, text_lbl, time_row):
+                w.bind("<Button-3>",
+                       lambda e, i=idx: self.msg_menu(e, i))
+
+        self.msg_inner.update_idletasks()
+        self.msg_canvas.configure(scrollregion=self.msg_canvas.bbox("all"))
+        self.msg_canvas.yview_moveto(1.0)
+
+    @staticmethod
+    def _date_label(date_str):
+        if date_str == now_date():
+            return "Сегодня"
+        try:
+            d = datetime.strptime(date_str, "%d.%m.%Y")
+            yesterday = datetime.now().timestamp() - 86400
+            if date_str == datetime.fromtimestamp(yesterday).strftime(
+                    "%d.%m.%Y"):
+                return "Вчера"
+        except (ValueError, OverflowError, OSError):
+            pass
+        return date_str
+
+    def msg_menu(self, event, idx):
+        menu = tk.Menu(self, tearoff=0, bg=C["sidebar"], fg=C["text"],
+                       activebackground=C["sidebar_sel"],
+                       font=("Segoe UI", 10))
+        menu.add_command(label="✏ Редактировать",
+                         command=lambda: self.edit_message(idx))
+        menu.add_command(label="🗑 Удалить",
+                         command=lambda: self.delete_message(idx))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def edit_message(self, idx):
+        chat = self.chat_by_id(self.current_id)
+        if not chat or idx >= len(chat["messages"]):
+            return
+        m = chat["messages"][idx]
+        dlg = EditTextDialog(self, "Редактировать сообщение", m["text"])
+        self.wait_window(dlg)
+        if not dlg.result or dlg.result == m["text"]:
+            return
+        m["text"] = dlg.result
+        m["edited"] = True
+        self.save()
+        self.render_messages()
+        self.render_chat_list()
+
+    def delete_message(self, idx):
+        chat = self.chat_by_id(self.current_id)
+        if not chat or idx >= len(chat["messages"]):
+            return
+        if not messagebox.askyesno("Подтверждение",
+                                   "Удалить сообщение?"):
+            return
+        chat["messages"].pop(idx)
+        self.save()
+        self.render_messages()
+        self.render_chat_list()
+
+    def send(self):
+        text = self.msg_entry.get().strip()
+        if not text:
+            return
+        chat = self.chat_by_id(self.current_id)
+        if not chat:
+            messagebox.showinfo("Инфо", "Сначала создайте чат (кнопка +).")
+            return
+        chat["messages"].append({
+            "from": "me", "text": text, "time": now_time(),
+            "date": now_date(), "stamp": datetime.now().timestamp(),
+        })
+        self.save()
+        self.msg_entry.delete(0, "end")
+        self.render_messages()
+        self.render_chat_list()
+        self.schedule_reply(chat["id"])
+
+    # ---------- Авто-ответ ----------
+    def schedule_reply(self, cid):
+        if self.typing_job:
+            self.after_cancel(self.typing_job)
+        chat = self.chat_by_id(cid)
+        if not chat:
+            return
+
+        def start_typing():
+            if self.current_id == cid:
+                self.h_status.configure(text="печатает...")
+            self.typing_job = self.after(
+                random.randint(900, 1800), do_reply)
+
+        def do_reply():
+            chat = self.chat_by_id(cid)
+            if not chat:
+                return
+            chat["messages"].append({
+                "from": "friend", "text": random.choice(REPLIES),
+                "time": now_time(), "date": now_date(),
+                "stamp": datetime.now().timestamp(),
+            })
+            if self.current_id != cid:
+                chat["unread"] = chat.get("unread", 0) + 1
+            self.save()
+            if self.current_id == cid:
+                self.h_status.configure(
+                    text=chat.get("phone") or "в сети")
+                self.render_messages()
+            self.render_chat_list()
+
+        self.typing_job = self.after(random.randint(300, 700), start_typing)
+
+
+if __name__ == "__main__":
+    AuthApp().mainloop()
