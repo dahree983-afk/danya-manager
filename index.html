@@ -1,0 +1,1829 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ДАНЯ МЕНЕДЖЕР</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" id="appleIcon">
+<link rel="manifest" href="/manifest.json">
+<meta name="application-name" content="ДАНЯ МЕНЕДЖЕР">
+<meta name="apple-mobile-web-app-title" content="ДАНЯ МЕНЕДЖЕР">
+<meta name="description"
+      content="ДАНЯ МЕНЕДЖЕР — мессенджер для общения с друзьями">
+<meta name="theme-color" content="#0e1621">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent">
+<script>
+// iOS берёт иконку домашнего экрана только в PNG — рисуем её сами
+(function () {
+  function draw(size) {
+    var cv = document.createElement("canvas");
+    cv.width = cv.height = size;
+    var c = cv.getContext("2d");
+    c.fillStyle = "#3390ec";
+    c.fillRect(0, 0, size, size);
+    c.fillStyle = "#ffffff";
+    var s = size / 512;
+    c.beginPath();
+    c.moveTo(64 * s, 432 * s);
+    c.lineTo(464 * s, 256 * s);
+    c.lineTo(64 * s, 80 * s);
+    c.lineTo(64 * s, 200 * s);
+    c.lineTo(330 * s, 256 * s);
+    c.lineTo(64 * s, 312 * s);
+    c.closePath();
+    c.fill();
+    return cv.toDataURL("image/png");
+  }
+  function set() {
+    var a = document.getElementById("appleIcon") ||
+            document.createElement("link");
+    a.id = "appleIcon";
+    a.rel = "apple-touch-icon";
+    a.sizes = "180x180";
+    a.href = draw(180);
+    if (!a.parentNode) document.head.appendChild(a);
+  }
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", set);
+  else set();
+})();
+</script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  :root{
+    --sidebar:#17212b; --sel:#2b5278; --bg:#0e1621; --own:#2b5278;
+    --in:#182533; --accent:#5288c1; --text:#f5f5f5; --muted:#7d8b99;
+    --green:#4fae4e; --red:#e05a5a;
+  }
+  html,body{ height:100%; }
+  body{
+    font-family:"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg);
+    color:var(--text); overflow:hidden;
+  }
+  button{ font-family:inherit; }
+
+  /* ===== Экран входа ===== */
+  #auth{
+    position:fixed; inset:0; display:flex; align-items:center;
+    justify-content:center; background:var(--bg); z-index:50; padding:16px;
+  }
+  .auth-card{
+    width:100%; max-width:380px; background:var(--sidebar);
+    border-radius:14px; padding:28px 24px; box-shadow:0 12px 40px rgba(0,0,0,.5);
+  }
+  .auth-logo{ font-size:26px; font-weight:700; color:var(--accent);
+    text-align:center; margin-bottom:6px; }
+  .auth-sub{ text-align:center; color:var(--muted); font-size:13px;
+    margin-bottom:20px; }
+  .tabs{ display:flex; gap:6px; background:#0e1621; border-radius:10px;
+    padding:4px; margin-bottom:18px; }
+  .tabs button{
+    flex:1; border:0; padding:9px 0; border-radius:8px; font-size:14px;
+    background:transparent; color:var(--muted); cursor:pointer; font-weight:600;
+  }
+  .tabs button.on{ background:var(--accent); color:#fff; }
+  .field{ margin-bottom:14px; }
+  .field label{ display:block; font-size:12px; font-weight:600;
+    color:var(--muted); margin-bottom:5px; }
+  .field input{
+    width:100%; padding:11px 12px; border:0; border-radius:8px;
+    background:#0e1621; color:var(--text); font-size:15px; outline:none;
+  }
+  .field input:focus{ box-shadow:0 0 0 2px var(--accent); }
+  .btn-main{
+    width:100%; padding:12px; border:0; border-radius:8px; background:var(--accent);
+    color:#fff; font-size:15px; font-weight:700; cursor:pointer; margin-top:4px;
+  }
+  .btn-main:active{ opacity:.85; }
+  #authErr{ color:var(--red); font-size:13px; min-height:18px; margin-top:8px;
+    text-align:center; }
+  #authOk{ color:#4caf50; font-size:13px; min-height:18px; margin-top:8px;
+    text-align:center; }
+  #aSendCode:disabled{ opacity:.6; cursor:default; }
+  #aSendCode{ white-space:nowrap; }
+  #toast{
+    position:fixed; left:50%; bottom:74px; transform:translateX(-50%) translateY(12px);
+    background:rgba(0,0,0,.82); color:#fff; padding:9px 16px; border-radius:20px;
+    font-size:13.5px; opacity:0; pointer-events:none; transition:.2s; z-index:99;
+  }
+  #toast.on{ opacity:1; transform:translateX(-50%); }
+  .auth-link{ text-align:center; margin-top:12px; font-size:13px;
+    color:var(--accent); cursor:pointer; }
+
+  /* ===== Главное приложение ===== */
+  #app{ display:flex; height:100%; }
+  #sidebar{
+    width:330px; min-width:330px; background:var(--sidebar);
+    display:flex; flex-direction:column; border-right:1px solid #0a0f14;
+  }
+  .side-head{ padding:14px 14px 8px; display:flex; align-items:center;
+    gap:8px; }
+  .side-head .logo{ font-size:17px; font-weight:700; flex:1;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .icon-btn{
+    border:0; background:transparent; color:var(--accent); font-size:22px;
+    cursor:pointer; padding:2px 6px; border-radius:6px;
+  }
+  .icon-btn.muted{ color:var(--muted); font-size:17px; }
+  .icon-btn:active{ background:#0e1621; }
+  .who{ padding:0 14px 8px; color:var(--muted); font-size:13px; }
+  #search{
+    margin:0 12px 10px; padding:9px 12px; border:0; border-radius:18px;
+    background:#0e1621; color:var(--text); font-size:14px; outline:none;
+  }
+  #list{ flex:1; overflow-y:auto; }
+  .chat-item{
+    display:flex; gap:10px; padding:9px 10px; cursor:pointer;
+    align-items:center; user-select:none;
+  }
+  .chat-item:active,.chat-item.on{ background:var(--sel); }
+  .ava{
+    width:46px; height:46px; min-width:46px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    font-size:19px; font-weight:700; color:#fff;
+  }
+  .chat-mid{ flex:1; min-width:0; }
+  .chat-top{ display:flex; justify-content:space-between; gap:6px; }
+  .chat-name{ font-weight:600; font-size:14.5px; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; }
+  .chat-time{ font-size:11px; color:var(--muted); white-space:nowrap; }
+  .chat-bot{ display:flex; justify-content:space-between; gap:6px;
+    align-items:center; margin-top:3px; }
+  .chat-prev{ font-size:13px; color:var(--muted); white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; }
+  .badge{
+    background:var(--green); color:#fff; font-size:11px; font-weight:700;
+    border-radius:10px; padding:1px 7px; min-width:20px; text-align:center;
+  }
+  .empty{ color:var(--muted); text-align:center; padding:40px 20px;
+    font-size:14px; line-height:1.6; }
+
+  /* --- правая часть --- */
+  #main{ flex:1; display:flex; flex-direction:column; min-width:0; }
+  #head{
+    background:var(--sidebar); display:flex; align-items:center; gap:10px;
+    padding:8px 14px; min-height:56px;
+  }
+  #back{ display:none; border:0; background:transparent; color:var(--accent);
+    font-size:24px; cursor:pointer; padding:0 4px; }
+  #headAva{ width:40px; height:40px; border-radius:50%; display:none;
+    align-items:center; justify-content:center; font-weight:700; color:#fff;
+    font-size:16px; }
+  #headName{ font-weight:700; font-size:15px; }
+  #headStatus{ font-size:12px; color:var(--muted); }
+  #headStatus.typing{ color:var(--accent); }
+  #msgs{
+    flex:1; overflow-y:auto; padding:14px 0 10px;
+    background:
+      radial-gradient(circle at 20% 30%, rgba(82,136,193,.05), transparent 40%),
+      radial-gradient(circle at 80% 70%, rgba(82,136,193,.05), transparent 40%),
+      var(--bg);
+  }
+  .daysep{ text-align:center; margin:10px 0; }
+  .daysep span{
+    background:var(--in); color:var(--muted); font-size:12px;
+    padding:3px 12px; border-radius:12px;
+  }
+  .row{ display:flex; margin:3px 12px; }
+  .row.me{ justify-content:flex-end; }
+  .bubble{
+    max-width:74%; background:var(--in); border-radius:12px;
+    padding:7px 11px 5px; position:relative; user-select:text;
+    box-shadow:0 1px 2px rgba(0,0,0,.3);
+  }
+  .row.me .bubble{ background:var(--own); }
+  .btext{ font-size:14.5px; line-height:1.35; white-space:pre-wrap;
+    word-break:break-word; }
+  .btime{ font-size:10.5px; color:#9db2c5; text-align:right; margin-top:3px; }
+  .row:not(.me) .btime{ color:var(--muted); }
+  #inputbar{
+    background:var(--sidebar); display:flex; gap:10px; align-items:center;
+    padding:9px 12px;
+  }
+  #inputbar input{
+    flex:1; padding:11px 16px; border:0; border-radius:22px;
+    background:#0e1621; color:var(--text); font-size:15px; outline:none;
+  }
+  #sendBtn{
+    border:0; background:transparent; color:var(--accent); font-size:24px;
+    cursor:pointer; padding:4px 8px;
+  }
+  #sendBtn:active{ opacity:.6; }
+
+  /* --- модалки --- */
+  .overlay{
+    position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:60;
+    display:none; align-items:center; justify-content:center; padding:16px;
+  }
+  .overlay.show{ display:flex; }
+  .modal{
+    width:100%; max-width:360px; background:var(--sidebar);
+    border-radius:14px; padding:22px 20px; max-height:92vh;
+    overflow-y:auto;
+  }
+  .modal h3{ font-size:17px; margin-bottom:14px; }
+  .users-list{
+    max-height:150px; overflow-y:auto; background:#0e1621;
+    border-radius:8px;
+  }
+  .user-row{
+    display:flex; align-items:center; gap:9px; padding:8px 10px;
+    cursor:pointer; font-size:14px; user-select:none;
+  }
+  .user-row:active,.user-row.on{ background:var(--sel); }
+  .user-row.used{ opacity:.5; }
+  .user-ava{
+    width:26px; height:26px; min-width:26px; border-radius:50%;
+    background:var(--accent); display:flex; align-items:center;
+    justify-content:center; font-size:12px; font-weight:700; color:#fff;
+  }
+  .user-used{ margin-left:auto; font-size:11px; color:var(--green); }
+  /* переключатель типа группы/канала */
+  .seg{ display:flex; gap:8px; }
+  .seg-btn{
+    flex:1; padding:9px 8px; border-radius:8px; border:1px solid #2b3a4a;
+    background:#0e1621; color:var(--muted); font-size:14px; cursor:pointer;
+  }
+  .seg-btn.on{ background:var(--sel); border-color:var(--accent);
+    color:#fff; font-weight:600; }
+  .seg-hint{ font-size:12px; color:var(--muted); margin-top:7px; }
+  /* добавление участника */
+  .gs-add{ display:flex; gap:8px; }
+  .gs-add input{ flex:1; }
+  .gs-add button{
+    padding:0 14px; border-radius:8px; border:none; background:var(--accent);
+    color:#fff; font-size:14px; cursor:pointer;
+  }
+  .gs-meta{ font-size:12px; color:var(--muted); margin-top:10px;
+    line-height:1.5; }
+  .gs-rm{ margin-left:auto; color:var(--red); font-size:15px;
+    padding:2px 6px; cursor:pointer; user-select:none; }
+  .gs-owner{ margin-left:auto; font-size:11px; color:var(--green); }
+  .field select{
+    width:100%; padding:10px 12px; border-radius:8px; border:1px solid #2b3a4a;
+    background:#0e1621; color:#fff; font-size:14px;
+  }
+  /* имя автора сообщения в группе */
+  .bwho{ font-size:11px; font-weight:700; color:#a5d6ff; margin-bottom:3px; }
+  .users-hint{
+    padding:14px 10px; color:var(--muted); font-size:13px;
+    text-align:center; line-height:1.5;
+  }
+  .user-status{
+    display:block; color:var(--muted); font-size:11.5px;
+    max-width:190px; overflow:hidden; text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  /* --- профиль (стиль MAX) --- */
+  .pf-title{ text-align:center; }
+  .pf-ava-wrap{ position:relative; width:96px; margin:0 auto 12px; }
+  #pfAva,#uiAva,#gsAva{
+    width:96px; height:96px; border-radius:50%;
+    background:var(--accent); display:flex; align-items:center;
+    justify-content:center; font-size:38px; font-weight:700; color:#fff;
+    user-select:none; background-size:cover; background-position:center;
+  }
+  #pfAva,#gsAva{ cursor:pointer; }
+  #pfCam,#gsCam{
+    position:absolute; right:-2px; bottom:-2px; width:34px; height:34px;
+    border-radius:50%; background:#2b5278; border:3px solid var(--sidebar);
+    cursor:pointer; font-size:14px; display:flex; align-items:center;
+    justify-content:center; padding:0;
+  }
+  #pfCam:active,#gsCam:active{ background:var(--accent); }
+  #pfAvaDel,#gsAvaDel{
+    position:absolute; left:-4px; top:-4px; width:26px; height:26px;
+    border-radius:50%; background:var(--red); color:#fff; border:none;
+    cursor:pointer; font-size:12px; padding:0;
+  }
+  .pf-colors{
+    display:flex; justify-content:center; gap:8px; margin-bottom:14px;
+    flex-wrap:wrap;
+  }
+  .pf-color{
+    width:22px; height:22px; border-radius:50%; cursor:pointer;
+    border:2px solid transparent;
+  }
+  .pf-color.on{ border-color:#fff; }
+  .pf-field{
+    position:relative; background:#0e1621; border-radius:12px;
+    padding:13px 60px 13px 16px; margin-bottom:10px;
+  }
+  .pf-field input,.pf-field textarea{
+    width:100%; background:transparent; border:none; outline:none;
+    color:#fff; font-size:14.5px; font-family:inherit;
+  }
+  .pf-field textarea{ min-height:76px; resize:none; }
+  .pf-field input::placeholder,.pf-field textarea::placeholder{
+    color:var(--muted);
+  }
+  .pf-count{
+    position:absolute; right:14px; bottom:10px; font-size:11px;
+    color:var(--muted);
+  }
+  #pfLogout{
+    width:100%; padding:13px; border:none; border-radius:12px;
+    background:#3a4553; color:#fff; font-size:14.5px; font-weight:600;
+    cursor:pointer; margin-top:2px;
+  }
+  #pfLogout:active{ background:#465262; }
+  .pf-meta{
+    color:var(--muted); font-size:12px; text-align:center;
+    margin-bottom:8px; line-height:1.5;
+  }
+  .ui-status{
+    text-align:center; color:var(--muted); font-size:13.5px;
+    margin-bottom:12px; min-height:16px;
+  }
+  .ui-line{ font-size:14px; padding:2px 0; }
+  .modal .field input,.modal textarea{
+    width:100%; padding:10px 12px; border:0; border-radius:8px;
+    background:#0e1621; color:var(--text); font-size:15px; outline:none;
+    font-family:inherit; resize:none;
+  }
+  .modal-btns{ display:flex; gap:10px; margin-top:16px; }
+  .modal-btns button{
+    flex:1; padding:10px; border:0; border-radius:8px; font-size:14px;
+    font-weight:600; cursor:pointer;
+  }
+  .btn-cancel{ background:#0e1621; color:var(--muted); }
+  .btn-ok{ background:var(--accent); color:#fff; }
+  .btn-danger{ background:var(--red); color:#fff; }
+
+  /* --- контекстное меню --- */
+  #ctx, #chatCtx{
+    position:fixed; z-index:70; background:var(--sidebar); border-radius:10px;
+    box-shadow:0 8px 30px rgba(0,0,0,.6); display:none; overflow:hidden;
+    min-width:170px;
+  }
+  #ctx button, #chatCtx button{
+    display:block; width:100%; text-align:left; border:0; background:transparent;
+    color:var(--text); font-size:14px; padding:11px 16px; cursor:pointer;
+  }
+  #ctx button:active, #chatCtx button:active{ background:var(--sel); }
+  #ctx button.danger, #chatCtx button.danger{ color:var(--red); }
+
+  /* --- мобильная версия --- */
+  @media (max-width:720px){
+    #sidebar{ width:100%; min-width:0; border-right:0; }
+    #main{ display:none; }
+    body.chat-open #sidebar{ display:none; }
+    body.chat-open #main{ display:flex; }
+    body.chat-open #back{ display:block; }
+    body.chat-open #headAva{ display:flex; }
+    .bubble{ max-width:82%; }
+    #msgs{ padding-top:10px; }
+  }
+  @media (min-width:721px){ #back{ display:none !important; } }
+</style>
+</head>
+<body>
+
+<!-- Экран входа -->
+<div id="auth">
+  <div class="auth-card">
+    <div class="auth-logo">✈ ДАНЯ МЕНЕДЖЕР</div>
+    <div class="auth-sub">общайся с друзьями с телефона и ПК</div>
+    <div class="tabs">
+      <button id="tabLogin" class="on">Вход</button>
+      <button id="tabReg">Регистрация</button>
+    </div>
+    <div class="field"><label>Имя пользователя</label>
+      <input id="aUser" autocomplete="username" maxlength="20"></div>
+    <div class="field"><label>Пароль</label>
+      <input id="aPass" type="password" autocomplete="current-password"></div>
+    <div class="field" id="fPass2" style="display:none">
+      <label>Повторите пароль</label>
+      <input id="aPass2" type="password" autocomplete="new-password"></div>
+    <div class="field" id="fEmail" style="display:none">
+      <label>Почта для подтверждения</label>
+      <div class="gs-add">
+        <input id="aEmail" maxlength="80" inputmode="email"
+               autocomplete="email" placeholder="name@gmail.com">
+        <button id="aSendCode" type="button">Получить код</button>
+      </div></div>
+    <div class="field" id="fCode" style="display:none">
+      <label>Код с почты</label>
+      <input id="aCode" maxlength="6" inputmode="numeric"
+             autocomplete="one-time-code" placeholder="6 цифр"></div>
+    <div class="field" id="fPhone" style="display:none">
+      <label>Ваш номер телефона (необязательно — чтобы вас находили)</label>
+      <input id="aPhone" maxlength="30" inputmode="tel"
+             placeholder="+7 900 000-00-00"></div>
+    <button class="btn-main" id="aGo">Войти</button>
+    <div id="authErr"></div>
+    <div id="authOk"></div>
+    <div class="auth-link" id="aSwitch">Нет аккаунта? Зарегистрироваться</div>
+  </div>
+</div>
+
+<!-- Приложение -->
+<div id="app" style="display:none">
+  <aside id="sidebar">
+    <div class="side-head">
+      <div class="logo">✈ ДАНЯ МЕНЕДЖЕР</div>
+      <button class="icon-btn muted" id="logoutBtn" title="Выйти">⎋</button>
+      <button class="icon-btn" id="addGroupBtn"
+              title="Создать группу или канал">👥</button>
+      <button class="icon-btn" id="addChatBtn" title="Новый чат">+</button>
+    </div>
+    <div class="who" id="who"></div>
+    <input id="search" placeholder="Поиск">
+    <div id="list"></div>
+  </aside>
+
+  <main id="main">
+    <div id="head">
+      <button id="back">‹</button>
+      <div id="headAva"></div>
+      <div style="flex:1;min-width:0" id="headInfo">
+        <div id="headName">Выберите чат</div>
+        <div id="headStatus"></div>
+      </div>
+    </div>
+    <div id="msgs"></div>
+    <div id="inputbar">
+      <input id="msgInput" placeholder="Сообщение" maxlength="2000"
+             autocomplete="off">
+      <button id="sendBtn">➤</button>
+    </div>
+  </main>
+</div>
+
+<!-- Модалка нового чата -->
+<div class="overlay" id="newChatOv">
+  <div class="modal">
+    <h3>Добавить друга</h3>
+    <div class="field"><label>Люди, зарегистрированные в базе (нажмите)</label>
+      <div class="users-list" id="ncUsers">
+        <div class="users-hint">Загрузка...</div>
+      </div></div>
+    <div class="field"><label>Или введите логин / номер друга</label>
+      <input id="ncPeer" maxlength="30" placeholder="Даня или 79218891008"></div>
+    <div class="field"><label>Имя для списка (необязательно)</label>
+      <input id="ncName" maxlength="40"></div>
+    <div class="field"><label>Номер телефона (необязательно)</label>
+      <input id="ncPhone" maxlength="30"></div>
+    <div id="ncErr" style="color:var(--red);font-size:13px;min-height:16px"></div>
+    <div class="modal-btns">
+      <button class="btn-cancel" onclick="hide('newChatOv')">Отмена</button>
+      <button class="btn-ok" id="ncOk">Создать чат</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка создания группы/канала -->
+<div class="overlay" id="grpOv">
+  <div class="modal">
+    <h3>Создать группу или канал</h3>
+    <div class="field"><label>Тип</label>
+      <div class="seg" id="grpType">
+        <button class="seg-btn on" data-t="group">👥 Группа</button>
+        <button class="seg-btn" data-t="channel">📢 Канал</button>
+      </div>
+      <div class="seg-hint" id="grpTypeHint">
+        Группа — все участники пишут друг другу</div>
+    </div>
+    <div class="field"><label>Название</label>
+      <input id="grpName" maxlength="40" placeholder="Например: Друзья"></div>
+    <div class="field"><label>Описание (необязательно)</label>
+      <input id="grpDesc" maxlength="200" placeholder="О чём эта группа"></div>
+    <div class="field" id="grpPostField"><label>Кто может писать</label>
+      <select id="grpPost">
+        <option value="all">Все участники</option>
+        <option value="owner">Только владелец</option>
+      </select></div>
+    <div class="field"><label>Участники (нажмите, чтобы выбрать)</label>
+      <div class="users-list" id="grpUsers">
+        <div class="users-hint">Загрузка...</div>
+      </div></div>
+    <div id="grpErr" style="color:var(--red);font-size:13px;min-height:16px"></div>
+    <div class="modal-btns">
+      <button class="btn-cancel" onclick="hide('grpOv')">Отмена</button>
+      <button class="btn-ok" id="grpOk">Создать</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка настроек группы/канала -->
+<div class="overlay" id="gsOv">
+  <div class="modal">
+    <h3 id="gsTitle">Настройки группы</h3>
+    <div class="pf-ava-wrap">
+      <div id="gsAva">?</div>
+      <button id="gsCam" title="Загрузить картинку">📷</button>
+      <button id="gsAvaDel" title="Убрать картинку" style="display:none">✕</button>
+      <input type="file" id="gsFile" accept="image/*" style="display:none">
+    </div>
+    <div class="field"><label>Название</label>
+      <input id="gsName" maxlength="40"></div>
+    <div class="field"><label>Описание</label>
+      <input id="gsDesc" maxlength="200" placeholder="Нет описания"></div>
+    <div class="field" id="gsPostField"><label>Кто может писать</label>
+      <select id="gsPost">
+        <option value="all">Все участники</option>
+        <option value="owner">Только владелец</option>
+      </select></div>
+    <div class="field"><label>Участники</label>
+      <div class="users-list" id="gsMembers"></div></div>
+    <div class="field" id="gsAddField"><label>Добавить участника (логин или номер)</label>
+      <div class="gs-add">
+        <input id="gsAdd" maxlength="30" placeholder="login или 79218891008">
+        <button id="gsAddBtn">Добавить</button>
+      </div></div>
+    <div class="gs-meta" id="gsMeta"></div>
+    <div id="gsErr" style="color:var(--red);font-size:13px;min-height:16px"></div>
+    <div class="modal-btns">
+      <button class="btn-cancel" id="gsLeave">Выйти</button>
+      <button class="btn-danger" id="gsDelete">Удалить</button>
+      <button class="btn-ok" id="gsOk">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка редактирования сообщения -->
+<div class="overlay" id="editOv">
+  <div class="modal">
+    <h3>Редактировать сообщение</h3>
+    <div class="field"><textarea id="edText" rows="4" maxlength="2000"></textarea></div>
+    <div class="modal-btns">
+      <button class="btn-cancel" onclick="hide('editOv')">Отмена</button>
+      <button class="btn-ok" id="edOk">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка подтверждения -->
+<div class="overlay" id="confirmOv">
+  <div class="modal">
+    <h3 id="cfTitle">Подтверждение</h3>
+    <div id="cfText" style="color:var(--muted);font-size:14px"></div>
+    <div class="modal-btns">
+      <button class="btn-cancel" onclick="hide('confirmOv')">Отмена</button>
+      <button class="btn-danger" id="cfOk">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка профиля (стиль MAX) -->
+<div class="overlay" id="profileOv">
+  <div class="modal">
+    <h3 class="pf-title">Редактировать профиль</h3>
+    <div class="pf-ava-wrap">
+      <div id="pfAva">Д</div>
+      <button id="pfCam" title="Загрузить фото">📷</button>
+      <button id="pfAvaDel" title="Убрать фото" style="display:none">✕</button>
+      <input type="file" id="pfFile" accept="image/*" style="display:none">
+    </div>
+    <div class="pf-colors" id="pfColors"></div>
+    <div class="pf-field">
+      <input id="pfFirst" maxlength="59" placeholder="Имя">
+      <span class="pf-count" id="pfFirstC">0/59</span>
+    </div>
+    <div class="pf-field">
+      <input id="pfLast" maxlength="59" placeholder="Фамилия">
+      <span class="pf-count" id="pfLastC">0/59</span>
+    </div>
+    <div class="pf-field pf-area">
+      <textarea id="pfBio" maxlength="400"
+                placeholder="Био — расскажите о себе или вставьте ссылку"></textarea>
+      <span class="pf-count" id="pfBioC">0/400</span>
+    </div>
+    <div class="pf-field">
+      <input id="pfPhone" maxlength="30" inputmode="tel"
+             placeholder="Номер телефона (чтобы друзья находили)">
+    </div>
+    <div class="pf-meta" id="pfMeta"></div>
+    <button id="pfLogout">Выйти из профиля</button>
+    <div id="pfErr" style="color:var(--red);font-size:13px;min-height:16px"></div>
+    <div class="modal-btns">
+      <button class="btn-ok" id="pfOk">Сохранить</button>
+      <button class="btn-cancel" onclick="hide('profileOv')">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка профиля другого человека -->
+<div class="overlay" id="userInfoOv">
+  <div class="modal">
+    <div class="pf-ava-wrap">
+      <div id="uiAva">?</div>
+    </div>
+    <h3 id="uiName" style="text-align:center;margin-bottom:4px"></h3>
+    <div id="uiStatus" class="ui-status"></div>
+    <div class="field"><label>Телефон</label>
+      <div id="uiPhone" class="ui-line"></div></div>
+    <div class="pf-meta" id="uiMeta"></div>
+    <div class="modal-btns">
+      <button class="btn-cancel" onclick="hide('userInfoOv')">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<!-- Контекстное меню -->
+<div id="ctx">
+  <button id="ctxEdit">✏ Редактировать</button>
+  <button id="ctxDel" class="danger">🗑 Удалить</button>
+</div>
+
+<!-- Контекстное меню чата в списке (долгое нажатие / правый клик) -->
+<div id="chatCtx">
+  <button id="ccOpen">Открыть чат</button>
+  <button id="ccSettings">⚙ Настройки</button>
+  <button id="ccLeave">🚪 Выйти</button>
+  <button id="ccDelete" class="danger">🗑 Удалить чат</button>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let token = localStorage.getItem("danya_token") || "";
+let me = "", chats = [], cur = null, authMode = "login";
+let lastRendered = "", menuIdx = null, confirmAction = null;
+
+// ---------- API ----------
+async function api(path, method = "GET", body) {
+  const r = await fetch(path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + token
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (r.status === 401) { logout(false); throw new Error("Сессия истекла"); }
+  if (!r.ok) throw new Error(data.error || "Ошибка сервера");
+  return data;
+}
+
+// ---------- Авторизация ----------
+function setAuthMode(mode) {
+  authMode = mode;
+  $("tabLogin").classList.toggle("on", mode === "login");
+  $("tabReg").classList.toggle("on", mode === "register");
+  $("fPass2").style.display = mode === "register" ? "" : "none";
+  $("fEmail").style.display = mode === "register" ? "" : "none";
+  $("fCode").style.display = mode === "register" ? "" : "none";
+  $("fPhone").style.display = mode === "register" ? "" : "none";
+  $("aGo").textContent = mode === "login" ? "Войти" : "Создать аккаунт";
+  $("aSwitch").textContent = mode === "login"
+    ? "Нет аккаунта? Зарегистрироваться"
+    : "Уже есть аккаунт? Войти";
+  $("authErr").textContent = "";
+  $("authOk").textContent = "";
+  if (mode !== "register") {
+    const b = $("aSendCode");
+    b.disabled = false;
+    b.textContent = "Получить код";
+  }
+}
+$("tabLogin").onclick = () => setAuthMode("login");
+$("tabReg").onclick = () => setAuthMode("register");
+$("aSwitch").onclick = () =>
+  setAuthMode(authMode === "login" ? "register" : "login");
+
+async function doAuth() {
+  const username = $("aUser").value.trim();
+  const password = $("aPass").value;
+  const err = $("authErr");
+  const ok = $("authOk");
+  err.textContent = "";
+  ok.textContent = "";
+  if (!username || !password) { err.textContent = "Заполните все поля"; return; }
+  let payload;
+  if (authMode === "register") {
+    if ($("aPass2").value !== password) {
+      err.textContent = "Пароли не совпадают"; return;
+    }
+    const email = $("aEmail").value.trim();
+    const code = $("aCode").value.trim();
+    if (!email) { err.textContent = "Введите почту и получите код"; return; }
+    if (!code) { err.textContent = "Введите код с почты"; return; }
+    payload = { username, password, email, code,
+                phone: $("aPhone").value.trim() };
+  } else {
+    payload = { username, password };
+  }
+  try {
+    const d = await api("/api/" + (authMode === "login" ? "login" : "register"),
+                        "POST", payload);
+    token = d.token;
+    localStorage.setItem("danya_token", token);
+    startApp(d.username, d.phone || "");
+  } catch (e) { err.textContent = e.message; }
+}
+
+// «Получить код» — шлём письмо на почту
+$("aSendCode").onclick = async () => {
+  const email = $("aEmail").value.trim();
+  const err = $("authErr");
+  const ok = $("authOk");
+  const btn = $("aSendCode");
+  err.textContent = "";
+  ok.textContent = "";
+  if (!email) { err.textContent = "Введите почту"; return; }
+  btn.disabled = true;
+  btn.textContent = "Отправляем…";
+  try {
+    const d = await api("/api/register/sendcode", "POST", { email });
+    ok.textContent = d.hint || "Код придёт в течение 1-2 часов";
+    $("aCode").focus();
+  } catch (e) { err.textContent = e.message; }
+  finally {
+    btn.disabled = false;
+    btn.textContent = "Отправить повторно";
+  }
+};
+$("aGo").onclick = doAuth;
+$("aPass").addEventListener("keydown", e => { if (e.key === "Enter") doAuth(); });
+$("aPass2").addEventListener("keydown", e => { if (e.key === "Enter") doAuth(); });
+$("aCode").addEventListener("keydown", e => { if (e.key === "Enter") doAuth(); });
+$("aEmail").addEventListener("keydown", e => {
+  if (e.key === "Enter") $("aSendCode").click();
+});
+
+function logout(clear = true) {
+  if (clear) localStorage.removeItem("danya_token");
+  token = ""; me = ""; myPhone = ""; chats = []; cur = null;
+  $("app").style.display = "none";
+  $("auth").style.display = "flex";
+  document.body.classList.remove("chat-open");
+}
+
+// ---------- Приложение ----------
+let myPhone = "", myStatus = "", myColor = "", myCreated = "";
+let myFirst = "", myLast = "", myAvatar = "";
+
+function renderWho() {
+  const full = (myFirst + " " + myLast).trim();
+  $("who").textContent = "👤 " + (full || me) +
+    (myPhone ? "  📞 " + myPhone : "");
+}
+
+function startApp(username, phone = "") {
+  me = username;
+  myPhone = phone;
+  $("auth").style.display = "none";
+  $("app").style.display = "flex";
+  renderWho();
+  refresh(true);
+  setInterval(() => refresh(false), 2000);
+}
+
+async function refresh(force) {
+  try {
+    const st = await api("/api/state");
+    const s = JSON.stringify(st);
+    if (s === lastRendered && !force) return;
+    const prev = lastRendered;
+    lastRendered = s;
+    chats = st.chats;
+    let whoChanged = false;
+    if ((st.phone || "") !== myPhone) { myPhone = st.phone || ""; whoChanged = true; }
+    if ((st.status || "") !== myStatus) { myStatus = st.status || ""; whoChanged = true; }
+    if ((st.color || "") !== myColor) { myColor = st.color || ""; whoChanged = true; }
+    if ((st.created || "") !== myCreated) { myCreated = st.created || ""; whoChanged = true; }
+    if ((st.first_name || "") !== myFirst) { myFirst = st.first_name || ""; whoChanged = true; }
+    if ((st.last_name || "") !== myLast) { myLast = st.last_name || ""; whoChanged = true; }
+    if ((st.avatar || "") !== myAvatar) { myAvatar = st.avatar || ""; whoChanged = true; }
+    if (whoChanged) renderWho();
+    renderList();
+    const c = current();
+    if (c) {
+      const old = prev ? JSON.parse(prev).chats.find(x => x.id === c.id) : null;
+      const changed = !old || JSON.stringify(old.messages) !==
+                               JSON.stringify(c.messages);
+      renderHead(c);
+      if (changed) renderMsgs();
+    }
+  } catch (e) { /* сеть молчит — пробуем дальше */ }
+}
+
+function current() { return chats.find(c => c.id === cur) || null; }
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g,
+    m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+}
+function trunc(s, n) { return s.length <= n ? s : s.slice(0, n - 1) + "…"; }
+
+function renderList() {
+  const q = $("search").value.trim().toLowerCase();
+  const sorted = [...chats].sort((a, b) =>
+    ((b.messages[b.messages.length-1]||{}).stamp||0) -
+    ((a.messages[a.messages.length-1]||{}).stamp||0));
+  const shown = sorted.filter(c =>
+    !q || c.name.toLowerCase().includes(q) ||
+         (c.phone||"").toLowerCase().includes(q));
+  if (!shown.length) {
+    $("list").innerHTML = '<div class="empty">Нет чатов<br>нажмите +</div>';
+    return;
+  }
+  $("list").innerHTML = shown.map(c => {
+    const last = c.messages[c.messages.length - 1];
+    let prev = "Нет сообщений", time = "";
+    if (last) {
+      prev = (last.from === "me" ? "Вы: " : "") + last.text;
+      time = last.date === new Date().toLocaleDateString("ru-RU")
+        ? last.time : last.date.slice(0, 5);
+    }
+    const badge = c.unread > 0 && c.id !== cur
+      ? `<span class="badge">${c.unread}</span>` : "";
+    const label = c.group
+      ? (c.gtype === "channel" ? "📢 " : "👥 ") + c.name
+      : (c.channel ? "📢 " + c.name
+                   : (c.bot ? "🤖 " + c.name : c.name));
+    // картинка собеседника (если он поставил фото), иначе цвет и буква
+    const avaStyle = c.avatar
+      ? `style="background:#333 url('${c.avatar}') center / cover no-repeat"`
+      : `style="background:${c.color}"`;
+    const avaText = c.avatar ? ""
+      : (c.bot ? "🤖" : esc(c.name[0].toUpperCase()));
+    return `<div class="chat-item ${c.id === cur ? "on" : ""}"
+                 data-id="${c.id}">
+      <div class="ava" ${avaStyle}>${avaText}</div>
+      <div class="chat-mid">
+        <div class="chat-top">
+          <span class="chat-name">${esc(label)}</span>
+          <span class="chat-time">${time}</span>
+        </div>
+        <div class="chat-bot">
+          <span class="chat-prev">${esc(trunc(prev, 30))}</span>
+          ${badge}
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+  document.querySelectorAll(".chat-item").forEach(el => {
+    const id = +el.dataset.id;
+    el.onclick = () => openChat(id);
+    // правый клик / долгое нажатие — меню чата
+    let lpTimer = null;
+    el.oncontextmenu = e => { e.preventDefault(); showChatMenu(e.clientX, e.clientY, id); };
+    el.addEventListener("touchstart", e => {
+      lpTimer = setTimeout(() => {
+        const t = e.touches[0];
+        showChatMenu(t.clientX, t.clientY, id);
+      }, 550);
+    }, { passive: true });
+    ["touchend", "touchmove", "touchcancel"].forEach(ev =>
+      el.addEventListener(ev, () => clearTimeout(lpTimer)));
+  });
+}
+
+// ---------- Меню чата в списке ----------
+let ccId = null;
+function showChatMenu(x, y, id) {
+  const c = chats.find(k => k.id === id);
+  if (!c) return;
+  ccId = id;
+  const isVasya = !!c.channel && !c.group;        // 📢 VasyaTest
+  const isGroup = !!c.group;
+  const isBot = !!c.bot;                          // 🤖 бот с кодами
+  const owner = isGroup && !!c.is_owner;
+  // «Настройки» — у групп, каналов и VasyaTest (не у бота)
+  $("ccSettings").style.display =
+    (!isBot && (isVasya || isGroup)) ? "block" : "none";
+  // кнопка «Выйти» — только участникам групп/каналов (не VasyaTest)
+  $("ccLeave").style.display =
+    (!isBot && isGroup && !owner) ? "block" : "none";
+  // удаление: свой чат или группа, где вы владелец. VasyaTest и бот — нельзя
+  $("ccDelete").style.display =
+    (!isBot && !isVasya && (!isGroup || owner)) ? "block" : "none";
+  $("ccDelete").textContent = isGroup
+    ? (c.gtype === "channel" ? "🗑 Удалить канал" : "🗑 Удалить группу")
+    : "🗑 Удалить чат";
+  // если нечего показывать кроме «Открыть» — всё равно покажем меню
+  const m = $("chatCtx");
+  m.style.display = "block";
+  m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + "px";
+  m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + "px";
+  setTimeout(() => document.addEventListener("click", hideChatMenu,
+    { once: true }), 0);
+}
+function hideChatMenu() { $("chatCtx").style.display = "none"; }
+
+$("ccOpen").onclick = () => { hideChatMenu(); if (ccId != null) openChat(ccId); };
+
+$("ccSettings").onclick = () => {
+  hideChatMenu();
+  const c = chats.find(k => k.id === ccId);
+  if (!c) return;
+  openChat(c.id);
+  openGroupSettings(c);
+};
+
+$("ccLeave").onclick = () => {
+  hideChatMenu();
+  const c = chats.find(k => k.id === ccId);
+  if (!c || !c.group) return;
+  confirmDlg(c.gtype === "channel" ? "Покинуть канал?" : "Выйти из группы?",
+    "Вы больше не будете видеть эти сообщения.", async () => {
+      try {
+        const d = await api("/api/groups/leave", "POST", { gid: c.gid });
+        afterLeave(d);
+      } catch (e) { alert(e.message); }
+    });
+};
+
+$("ccDelete").onclick = () => {
+  hideChatMenu();
+  const c = chats.find(k => k.id === ccId);
+  if (!c) return;
+  const isGroup = !!c.group;
+  const what = isGroup
+    ? (c.gtype === "channel" ? "канал" : "группу")
+    : "чат";
+  confirmDlg("Удалить " + what + "?",
+    isGroup ? "Сообщения и участники будут удалены навсегда."
+            : "Сообщения будут удалены у вас и у собеседника.",
+    async () => {
+      try {
+        let d;
+        if (isGroup) {
+          d = await api("/api/groups/delete", "POST", { gid: c.gid });
+          afterLeave(d);
+        } else {
+          d = await api("/api/chats/" + c.id + "/delete", "POST");
+          lastRendered = "";
+          chats = d.chats;
+          if (cur === c.id) closeCurrent();
+          renderList();
+        }
+      } catch (e) { alert(e.message); }
+    });
+};
+
+// закрыть открытый чат (вызвали после удаления/выхода)
+function closeCurrent() {
+  cur = null;
+  document.body.classList.remove("chat-open");
+  $("headName").textContent = "Выберите чат";
+  $("headStatus").textContent = "";
+  $("headAva").textContent = "";
+  $("headAva").style.background = "";
+  $("msgs").innerHTML = "";
+  updateInput();
+}
+
+// ответ сервера {state:{chats}} после leave/delete группы
+function afterLeave(d) {
+  lastRendered = "";
+  chats = (d && d.state) ? d.state.chats : (d.chats || []);
+  if (cur != null && !chats.find(k => k.id === cur)) closeCurrent();
+  renderList();
+}
+
+function openChat(id) {
+  cur = id;
+  document.body.classList.add("chat-open");
+  const c = current();
+  if (c) {
+    renderHead(c);
+    renderMsgs();
+    if (c.unread) api("/api/chats/" + id + "/read", "POST").then(refresh(true));
+  }
+  updateInput();
+  renderList();
+}
+
+// поле ввода: канал/канал-группа без прав на запись — только чтение
+function updateInput() {
+  const c = current();
+  const ro = !!(c && ((c.channel && c.readonly) ||
+                      (c.group && !c.can_post) || c.bot));
+  $("msgInput").disabled = ro;
+  $("sendBtn").disabled = ro;
+  let ph = "Сообщение";
+  if (ro) {
+    ph = (c && c.bot)
+      ? "Бот присылает коды регистрации"
+      : (c && c.group && c.gtype === "channel")
+        ? "Канал — писать может только владелец"
+        : "Только чтение";
+  } else if (c && c.group) {
+    ph = c.gtype === "channel" ? "Напишите объявление…" : "Сообщение";
+  } else if (c && c.channel) {
+    ph = "Напишите объявление…";
+  }
+  $("msgInput").placeholder = ph;
+  if (!ro) $("msgInput").focus();
+}
+
+function renderHead(c) {
+  const isGrp = !!c.group;
+  const prefix = isGrp
+    ? (c.gtype === "channel" ? "📢 " : "👥 ")
+    : (c.channel ? "📢 " : (c.bot ? "🤖 " : ""));
+  $("headName").textContent = prefix + c.name;
+  if (c.avatar) {
+    $("headAva").style.background =
+      `#333 url("${c.avatar}") center / cover no-repeat`;
+    $("headAva").textContent = "";
+  } else {
+    $("headAva").style.background = c.color;
+    $("headAva").textContent =
+      c.bot ? "🤖" : c.name[0].toUpperCase();
+  }
+  const st = $("headStatus");
+  if (isGrp) {
+    const n = (c.members || []).length;
+    if (c.gtype === "channel") {
+      st.textContent = c.can_post
+        ? "канал · вы владелец — пишете всем"
+        : `канал · ${n} подп.${c.is_owner ? "" : " · только чтение"}`;
+    } else {
+      st.textContent = `${n} участник${n === 1 ? "" :
+        (n < 5 ? "а" : "ов")}` +
+        (c.post === "owner" ? " · пишет владелец" : "");
+    }
+    st.className = "";
+  }
+  else if (c.bot) {
+    const n = (c.messages || []).filter(m => m.code).length;
+    st.textContent = n
+      ? `бот · ждут код: ${n}`
+      : "бот · присылает коды регистрации";
+    st.className = "";
+  }
+  else if (c.channel) {
+    const n = (c.members || []).length;
+    st.textContent = c.readonly
+      ? `канал · ${n} подп. · только чтение`
+      : `канал · ${n} подп. · вы автор — пишете всем`;
+    st.className = "";
+  }
+  else if (c.typing) { st.textContent = "печатает..."; st.className = "typing"; }
+  else if (c.peer) { st.textContent = "@" + c.peer; st.className = ""; }
+  else { st.textContent = c.phone || "в сети"; st.className = ""; }
+}
+
+function dayLabel(d) {
+  const today = new Date().toLocaleDateString("ru-RU");
+  const yest = new Date(Date.now() - 864e5).toLocaleDateString("ru-RU");
+  if (d === today) return "Сегодня";
+  if (d === yest) return "Вчера";
+  return d;
+}
+
+function renderMsgs() {
+  const c = current();
+  const box = $("msgs");
+  if (!c) { box.innerHTML = ""; return; }
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  let html = "", lastDate = null;
+  c.messages.forEach((m, i) => {
+    if (m.date !== lastDate) {
+      lastDate = m.date;
+      html += `<div class="daysep"><span>${dayLabel(m.date)}</span></div>`;
+    }
+    const mine = m.from === "me";
+    // в группе у чужих сообщений показываем имя автора
+    let who = "";
+    if (!mine && c.group && m.from_user) {
+      who = `<div class="bwho">${esc(m.from_user)}</div>`;
+    }
+    html += `<div class="row ${mine ? "me" : ""}">
+      <div class="bubble" data-i="${i}" ${mine ? 'data-mine="1"' : ""}>
+        ${who}
+        <div class="btext">${esc(m.text)}</div>
+        <div class="btime">${m.time}${m.edited ? " ✏" : ""}</div>
+      </div></div>`;
+  });
+  if (!c.messages.length)
+    html = '<div class="empty">Пока сообщений нет.<br>Напишите первым! 😊</div>';
+  box.innerHTML = html;
+  if (atBottom || !lastRendered) box.scrollTop = box.scrollHeight;
+  bindBubbles();
+}
+
+// ---------- Отправка ----------
+async function send() {
+  const text = $("msgInput").value.trim();
+  const c = current();
+  if (!text || !cur) return;
+  if (c && c.bot) {
+    alert("Бот присылает коды регистрации — писать сюда нельзя");
+    return;
+  }
+  if (c && c.channel && c.readonly) {
+    alert("Канал только для чтения — писать может только автор");
+    return;
+  }
+  if (c && c.group && !c.can_post) {
+    alert(c.gtype === "channel"
+      ? "Канал — писать может только владелец"
+      : "В этой группе писать может только владелец");
+    return;
+  }
+  $("msgInput").value = "";
+  try {
+    const st = await api("/api/chats/" + cur + "/messages", "POST", { text });
+    lastRendered = "";
+    chats = st.chats;
+    renderList();
+    renderHead(current());
+    renderMsgs();
+    $("msgs").scrollTop = $("msgs").scrollHeight;
+  } catch (e) { alert(e.message); }
+}
+$("sendBtn").onclick = send;
+$("msgInput").addEventListener("keydown",
+  e => { if (e.key === "Enter") send(); });
+
+// ---------- Чаты ----------
+// Список людей из базы: кто зарегистрировался — появляется здесь
+function renderUsers(users) {
+  const box = $("ncUsers");
+  const existing = new Set(chats.map(c => c.peer).filter(Boolean));
+  if (!users.length) {
+    box.innerHTML = '<div class="users-hint">Пока никто не зарегистрировался.<br>' +
+      'Попросите друга зайти и зарегистрироваться — ' +
+      'и он появится в этом списке.</div>';
+    return;
+  }
+  box.innerHTML = users.map(u => {
+    const name = typeof u === "string" ? u : u.name;
+    const info = typeof u === "string" ? {} : u;
+    const phone = info.phone || "";
+    const status = info.status || "";
+    const color = info.color || "";
+    const avatar = info.avatar || "";
+    const full = info.full || "";
+    const used = existing.has(name);
+    const avaStyle = avatar
+      ? `style="background:#333 url('${avatar}') center / cover no-repeat"`
+      : (color ? `style="background:${esc(color)}"` : "");
+    return `<div class="user-row ${used ? "used" : ""}"
+                 data-u="${esc(name)}" data-phone="${esc(phone)}">
+      <div class="user-ava" ${avaStyle}>${avatar ? "" : esc(name[0].toUpperCase())}</div>
+      <span>${esc(full || name)}${phone ?
+        ` <span style="color:var(--muted);font-size:12px">📞 ${esc(phone)}</span>`
+        : ""}
+        ${status ? `<span class="user-status">${esc(status)}</span>` : ""}</span>
+      ${used ? '<span class="user-used">✓ у вас в чатах</span>' : ''}
+    </div>`;
+  }).join("");
+  box.querySelectorAll(".user-row").forEach(el => {
+    el.onclick = () => {
+      const u = el.dataset.u;
+      if (existing.has(u)) {
+        $("ncErr").textContent = "У вас уже есть чат с этим человеком";
+        return;
+      }
+      box.querySelectorAll(".user-row").forEach(x => x.classList.remove("on"));
+      el.classList.add("on");
+      $("ncPeer").value = u;
+      $("ncErr").textContent = "";
+    };
+  });
+}
+
+$("addChatBtn").onclick = async () => {
+  $("ncName").value = ""; $("ncPhone").value = ""; $("ncPeer").value = "";
+  $("ncErr").textContent = "";
+  $("ncUsers").innerHTML = '<div class="users-hint">Загрузка...</div>';
+  show("newChatOv");
+  try {
+    const d = await api("/api/users");
+    renderUsers(d.users);
+  } catch (e) {
+    $("ncUsers").innerHTML =
+      '<div class="users-hint">Не удалось загрузить список</div>';
+  }
+};
+
+// поиск по логину ИЛИ номеру телефона фильтрует список
+$("ncPeer").addEventListener("input", () => {
+  const q = $("ncPeer").value.trim().toLowerCase();
+  const qd = q.replace(/\D/g, "");
+  document.querySelectorAll("#ncUsers .user-row").forEach(el => {
+    const name = el.dataset.u.toLowerCase();
+    const ph = (el.dataset.phone || "").replace(/\D/g, "");
+    const ok = !q || name.includes(q) ||
+               (qd.length >= 3 && ph.includes(qd));
+    el.style.display = ok ? "" : "none";
+  });
+});
+
+$("ncOk").onclick = async () => {
+  const peer = $("ncPeer").value.trim();
+  if (!peer) {
+    $("ncErr").textContent =
+      "Выберите друга из списка или введите его логин";
+    return;
+  }
+  try {
+    const st = await api("/api/chats", "POST", {
+      name: $("ncName").value.trim(),
+      phone: $("ncPhone").value.trim(),
+      peer
+    });
+    lastRendered = ""; chats = st.chats;
+    hide("newChatOv");
+    renderList();
+    // открываем ИМЕННО созданный чат (канал — всегда последний в списке)
+    const raw = peer.toLowerCase();
+    const nc = st.chats.find(c => !c.channel && c.peer &&
+      c.peer.toLowerCase() === raw) ||
+      st.chats.find(c => !c.channel && c.id === st.next_id - 1);
+    openChat(nc ? nc.id : st.chats[0].id);
+  } catch (e) { $("ncErr").textContent = e.message; }
+};
+
+// ---------- Группы и каналы ----------
+let grpType = "group";          // тип в модалке создания
+let grpSel = new Set();         // выбранные участники
+let gsGid = null;               // gid в настройках
+let gsOwner = false;
+
+// --- создание ---
+$("addGroupBtn").onclick = async () => {
+  grpType = "group";
+  grpSel = new Set();
+  document.querySelectorAll("#grpType .seg-btn").forEach(b =>
+    b.classList.toggle("on", b.dataset.t === "group"));
+  $("grpTypeHint").textContent = "Группа — все участники пишут друг другу";
+  $("grpPostField").style.display = "";
+  $("grpPost").value = "all";
+  $("grpName").value = ""; $("grpDesc").value = "";
+  $("grpErr").textContent = "";
+  $("grpUsers").innerHTML = '<div class="users-hint">Загрузка...</div>';
+  show("grpOv");
+  try {
+    const d = await api("/api/users");
+    renderGrpUsers(d.users);
+  } catch (e) {
+    $("grpUsers").innerHTML =
+      '<div class="users-hint">Не удалось загрузить список</div>';
+  }
+};
+
+document.querySelectorAll("#grpType .seg-btn").forEach(b => {
+  b.onclick = () => {
+    grpType = b.dataset.t;
+    document.querySelectorAll("#grpType .seg-btn").forEach(x =>
+      x.classList.toggle("on", x === b));
+    const ch = grpType === "channel";
+    $("grpTypeHint").textContent = ch
+      ? "Канал — писать может только владелец, остальные читают"
+      : "Группа — все участники пишут друг другу";
+    // в канале «кто пишет» всегда владелец
+    $("grpPostField").style.display = ch ? "none" : "";
+  };
+});
+
+function renderGrpUsers(users) {
+  const box = $("grpUsers");
+  const others = users.filter(u => {
+    const n = typeof u === "string" ? u : u.name;
+    return n && n.toLowerCase() !== me.toLowerCase();
+  });
+  if (!others.length) {
+    box.innerHTML = '<div class="users-hint">Пока больше никого нет.<br>' +
+      'Попросите друзей зарегистрироваться — и они появятся здесь.</div>';
+    return;
+  }
+  box.innerHTML = others.map(u => {
+    const name = typeof u === "string" ? u : u.name;
+    const info = typeof u === "string" ? {} : u;
+    const full = info.full || "";
+    const color = info.color || "";
+    const avatar = info.avatar || "";
+    const on = grpSel.has(name);
+    const avaStyle = avatar
+      ? `style="background:#333 url('${avatar}') center / cover no-repeat"`
+      : (color ? `style="background:${esc(color)}"` : "");
+    return `<div class="user-row ${on ? "on" : ""}" data-u="${esc(name)}">
+      <div class="user-ava" ${avaStyle}>${avatar ? "" : esc(name[0].toUpperCase())}</div>
+      <span>${esc(full || name)} <span style="color:var(--muted);font-size:12px">@${esc(name)}</span></span>
+      ${on ? '<span class="user-used">✓ в группе</span>' : ''}
+    </div>`;
+  }).join("");
+  box.querySelectorAll(".user-row").forEach(el => {
+    el.onclick = () => {
+      const n = el.dataset.u;
+      if (grpSel.has(n)) grpSel.delete(n); else grpSel.add(n);
+      renderGrpUsers(users);
+      $("grpErr").textContent = "";
+    };
+  });
+}
+
+$("grpOk").onclick = async () => {
+  const name = $("grpName").value.trim();
+  if (!name) { $("grpErr").textContent = "Введите название"; return; }
+  try {
+    const d = await api("/api/groups", "POST", {
+      name,
+      type: grpType,
+      description: $("grpDesc").value.trim(),
+      post: $("grpPost").value,
+      members: [...grpSel]
+    });
+    lastRendered = "";
+    chats = d.state.chats;
+    hide("grpOv");
+    renderList();
+    openChat(d.chat_id);   // открываем созданную группу
+  } catch (e) { $("grpErr").textContent = e.message; }
+};
+
+// --- настройки ---
+let gsVasya = false;   // настройки канала «VasyaTest» (id = -1)
+let gsAvatar = "";     // картинка группы/канала (в настройках)
+
+function renderGsAva() {
+  const a = $("gsAva");
+  const c = current();
+  const letter = (c && c.name ? c.name[0] : "?").toUpperCase();
+  if (gsAvatar) {
+    a.style.background = `#333 url("${gsAvatar}") center / cover no-repeat`;
+    a.textContent = "";
+    $("gsAvaDel").style.display = "";
+  } else {
+    a.style.background = (c && c.color) || "var(--accent)";
+    a.textContent = letter;
+    $("gsAvaDel").style.display = "none";
+  }
+}
+
+//📷 — загрузить картинку (квадрат, сжатие до 160×160)
+$("gsCam").onclick = () => { if (gsOwner) $("gsFile").click(); };
+$("gsFile").addEventListener("change", () => {
+  const f = $("gsFile").files[0];
+  $("gsFile").value = "";
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(img.width, img.height);
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = 160;
+      cv.getContext("2d").drawImage(
+        img, (img.width - s) / 2, (img.height - s) / 2, s, s,
+        0, 0, 160, 160);
+      gsAvatar = cv.toDataURL("image/jpeg", 0.85);
+      renderGsAva();
+    };
+    img.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+});
+$("gsAvaDel").onclick = () => { gsAvatar = ""; renderGsAva(); };
+
+function openGroupSettings(c) {
+  gsVasya = !!c.channel && !c.group;      // встроенный канал
+  gsGid = c.gid;
+  gsOwner = !!c.is_owner;
+  gsAvatar = c.avatar || "";
+  const isCh = gsVasya || c.gtype === "channel";
+  $("gsTitle").textContent =
+    (isCh ? "📢 Канал · " : "👥 Группа · ") + c.name;
+  renderGsAva();
+  $("gsName").value = c.name;
+  $("gsDesc").value = c.description || "";
+  $("gsPost").value = (c.post === "owner") ? "owner" : "all";
+  // «кто может писать» — только для групп, где можно выбрать
+  $("gsPostField").style.display =
+    (gsOwner && !isCh) ? "" : "none";
+  $("gsAddField").style.display = gsOwner ? "" : "none";
+  $("gsAdd").value = "";
+  $("gsErr").textContent = "";
+  $("gsMeta").textContent = "Создано: " + (c.created || "—") +
+    (gsVasya ? "  ·  виден всем" : "  ·  ID: " + c.gid);
+  renderGsMembers(c);
+  // владелец: сохранить/удалить; участник: выйти
+  $("gsOk").style.display = gsOwner ? "" : "none";
+  // VasyaTest удалять нельзя — только сохранить
+  $("gsDelete").style.display = (gsOwner && !gsVasya) ? "" : "none";
+  if (gsOwner) {
+    $("gsLeave").style.display = "none";
+  } else {
+    // участник группы — «Выйти»; у VasyaTest выйти нельзя — «Закрыть»
+    $("gsLeave").style.display = "";
+    $("gsLeave").textContent = gsVasya ? "Закрыть" : "Выйти";
+  }
+  $("gsOk").textContent = "Сохранить";
+  // не-владелец не редактирует поля
+  $("gsName").disabled = !gsOwner;
+  $("gsDesc").disabled = !gsOwner;
+  $("gsPost").disabled = !gsOwner;
+  $("gsCam").style.display = gsOwner ? "" : "none";
+  $("gsAvaDel").style.display =
+    (gsOwner && gsAvatar) ? "" : "none";
+  show("gsOv");
+}
+
+// единый вызов: группы/каналы → /api/groups/info,
+// встроенный VasyaTest → /api/channel/info
+function gsApi(body) {
+  return api(gsVasya ? "/api/channel/info" : "/api/groups/info",
+             "POST", gsVasya ? body : { gid: gsGid, ...body });
+}
+
+function renderGsMembers(c) {
+  const box = $("gsMembers");
+  const members = c.members || [];
+  if (!members.length) {
+    box.innerHTML = '<div class="users-hint">Нет участников</div>';
+    return;
+  }
+  box.innerHTML = members.map(n => {
+    const isOwner = n === c.owner;
+    const isMe = n.toLowerCase() === me.toLowerCase();
+    const right = isOwner
+      ? '<span class="gs-owner">владелец</span>'
+      : (gsOwner ? `<span class="gs-rm" data-u="${esc(n)}" title="Убрать">✕</span>`
+                 : (isMe ? '<span class="gs-owner">вы</span>' : ''));
+    return `<div class="user-row" style="cursor:default">
+      <div class="user-ava">${esc((n || "?")[0].toUpperCase())}</div>
+      <span>@${esc(n)}</span>${right}
+    </div>`;
+  }).join("");
+  box.querySelectorAll(".gs-rm").forEach(el => {
+    el.onclick = async () => {
+      const n = el.dataset.u;
+      try {
+        const d = await gsApi({ remove_member: n });
+        lastRendered = ""; chats = d.state.chats;
+        const cc = current();
+        if (cc) renderGsMembers(cc);
+        renderList();
+        if (cc) renderHead(cc);
+      } catch (e) { $("gsErr").textContent = e.message; }
+    };
+  });
+}
+
+$("gsAddBtn").onclick = async () => {
+  const v = $("gsAdd").value.trim();
+  if (!v) { $("gsErr").textContent = "Введите логин или номер"; return; }
+  try {
+    const d = await gsApi({ add_member: v });
+    lastRendered = ""; chats = d.state.chats;
+    $("gsAdd").value = "";
+    $("gsErr").textContent = "";
+    const cc = current();
+    if (cc) renderGsMembers(cc);
+    renderList();
+    if (cc) renderHead(cc);
+  } catch (e) { $("gsErr").textContent = e.message; }
+};
+
+$("gsOk").onclick = async () => {
+  const name = $("gsName").value.trim();
+  if (!name) { $("gsErr").textContent = "Введите название"; return; }
+  try {
+    const body = {
+      name,
+      description: $("gsDesc").value.trim(),
+      avatar: gsAvatar
+    };
+    if (!gsVasya) body.post = $("gsPost").value;
+    const d = await gsApi(body);
+    lastRendered = ""; chats = d.state.chats;
+    hide("gsOv");
+    renderList();
+    const cc = current();
+    if (cc) { renderHead(cc); renderMsgs(); updateInput(); }
+  } catch (e) { $("gsErr").textContent = e.message; }
+};
+
+$("gsLeave").onclick = () => {
+  if (gsVasya) { hide("gsOv"); return; }
+  confirmDlg("Выйти из группы?", "Вы больше не будете видеть её сообщения.",
+    async () => {
+      try {
+        const d = await api("/api/groups/leave", "POST", { gid: gsGid });
+        lastRendered = ""; chats = d.state.chats;
+        hide("gsOv");
+        renderList();
+        if (!chats.find(c => c.id === cur)) cur = null;
+        document.body.classList.remove("chat-open");
+        $("headName").textContent = "Выберите чат";
+        $("headStatus").textContent = "";
+        $("headAva").textContent = "";
+        $("headAva").style.background = "";
+        $("msgs").innerHTML = "";
+        updateInput();
+      } catch (e) { $("gsErr").textContent = e.message; }
+    });
+};
+
+$("gsDelete").onclick = () => {
+  if (gsVasya) return;            // VasyaTest удалять нельзя
+  const c = current();
+  confirmDlg("Удалить " + (c && c.gtype === "channel" ? "канал" : "группу") + "?",
+    "Все сообщения и участники будут удалены навсегда.",
+    async () => {
+      try {
+        const d = await api("/api/groups/delete", "POST", { gid: gsGid });
+        lastRendered = ""; chats = d.state.chats;
+        hide("gsOv");
+        cur = null;
+        document.body.classList.remove("chat-open");
+        renderList();
+        $("headName").textContent = "Выберите чат";
+        $("headStatus").textContent = "";
+        $("headAva").textContent = "";
+        $("headAva").style.background = "";
+        $("msgs").innerHTML = "";
+        updateInput();
+      } catch (e) { $("gsErr").textContent = e.message; }
+    });
+};
+
+// «печатает...» — сообщаем собеседнику, что вы печатаете
+let lastTyping = 0;
+$("msgInput").addEventListener("input", () => {
+  if (!$("msgInput").value.trim() || !cur || cur === -1) return;
+  const now = Date.now();
+  if (now - lastTyping < 1500) return;
+  lastTyping = now;
+  api("/api/chats/" + cur + "/typing", "POST").catch(() => {});
+});
+
+// ---------- Профиль (стиль MAX) ----------
+const PF_COLORS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#00897b",
+                   "#1e88e5", "#3949ab", "#8e24aa", "#d81b60", "#6d4c41"];
+let pfColor = "", pfAvatar = "";
+
+function renderPfAva() {
+  const a = $("pfAva");
+  if (pfAvatar) {
+    a.style.background = `#333 url("${pfAvatar}") center / cover no-repeat`;
+    a.textContent = "";
+    $("pfAvaDel").style.display = "";
+  } else {
+    a.style.background = pfColor || "var(--accent)";
+    a.textContent = (me || "?")[0].toUpperCase();
+    $("pfAvaDel").style.display = "none";
+  }
+  document.querySelectorAll("#pfColors .pf-color").forEach(el =>
+    el.classList.toggle("on", !pfAvatar && el.dataset.c === pfColor));
+}
+
+// палитра цветов (цвет сбрасывает фото)
+$("pfColors").innerHTML = PF_COLORS.map(c =>
+  `<div class="pf-color" data-c="${c}" style="background:${c}"></div>`).join("");
+document.querySelectorAll("#pfColors .pf-color").forEach(el => {
+  el.onclick = () => { pfColor = el.dataset.c; pfAvatar = ""; renderPfAva(); };
+});
+$("pfAva").onclick = () => {
+  if (pfAvatar) return;
+  const i = Math.max(0, PF_COLORS.indexOf(pfColor));
+  pfColor = PF_COLORS[(i + 1) % PF_COLORS.length];
+  renderPfAva();
+};
+
+//📷 — загрузка фото (квадрат, сжатие до 160×160)
+$("pfCam").onclick = () => $("pfFile").click();
+$("pfFile").addEventListener("change", () => {
+  const f = $("pfFile").files[0];
+  $("pfFile").value = "";
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(img.width, img.height);
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = 160;
+      cv.getContext("2d").drawImage(
+        img, (img.width - s) / 2, (img.height - s) / 2, s, s,
+        0, 0, 160, 160);
+      pfAvatar = cv.toDataURL("image/jpeg", 0.85);
+      pfColor = "";
+      renderPfAva();
+    };
+    img.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+});
+$("pfAvaDel").onclick = () => { pfAvatar = ""; renderPfAva(); };
+
+// счётчики символов
+function bindCount(input, out, max) {
+  const upd = () => { out.textContent = input.value.length + "/" + max; };
+  input.addEventListener("input", upd);
+  upd();
+}
+bindCount($("pfFirst"), $("pfFirstC"), 59);
+bindCount($("pfLast"), $("pfLastC"), 59);
+bindCount($("pfBio"), $("pfBioC"), 400);
+
+// клик по «👤 имя» — свой профиль
+$("who").style.cursor = "pointer";
+$("who").onclick = () => {
+  $("pfFirst").value = myFirst;
+  $("pfLast").value = myLast;
+  $("pfBio").value = myStatus;
+  $("pfPhone").value = myPhone;
+  pfColor = myColor || "";
+  pfAvatar = myAvatar || "";
+  renderPfAva();
+  ["pfFirst", "pfLast", "pfBio"].forEach(id =>
+    $(id).dispatchEvent(new Event("input")));
+  $("pfMeta").textContent = "Логин: " + me +
+    (myCreated ? "  ·  в базе с " + myCreated : "");
+  $("pfErr").textContent = "";
+  show("profileOv");
+  $("pfFirst").focus();
+};
+$("pfOk").onclick = async () => {
+  try {
+    const d = await api("/api/profile", "POST", {
+      phone: $("pfPhone").value.trim(),
+      status: $("pfBio").value.trim(),
+      color: pfColor,
+      first_name: $("pfFirst").value.trim(),
+      last_name: $("pfLast").value.trim(),
+      avatar: pfAvatar
+    });
+    myPhone = d.phone; myStatus = d.status; myColor = d.color;
+    myFirst = d.first_name; myLast = d.last_name; myAvatar = d.avatar;
+    renderWho();
+    hide("profileOv");
+    refresh(true);
+  } catch (e) { $("pfErr").textContent = e.message; }
+};
+$("pfLogout").onclick = () => {
+  hide("profileOv");
+  confirmDlg("Выйти из профиля?", "Данные останутся на сервере.",
+    () => logout(true));
+};
+
+// клик по имени собеседника в шапке — его профиль
+$("headInfo").style.cursor = "pointer";
+$("headInfo").onclick = async () => {
+  const c = current();
+  if (!c) return;
+  if (c.bot) {
+    $("uiAva").textContent = "🤖";
+    $("uiAva").style.background = c.color || "#00acc1";
+    $("uiName").textContent = "🤖 Бот";
+    $("uiStatus").textContent = "Присылает коды регистрации";
+    $("uiPhone").textContent = "—";
+    $("uiMeta").textContent = "";
+    show("userInfoOv");
+    return;
+  }
+  if (c.group || c.channel) { openGroupSettings(c); return; }
+  if (!c.peer) return;
+  try {
+    const d = await api("/api/userinfo?name=" + encodeURIComponent(c.peer));
+    const full = ((d.first_name || "") + " " + (d.last_name || "")).trim();
+    if (d.avatar) {
+      $("uiAva").style.background =
+        `#333 url("${d.avatar}") center / cover no-repeat`;
+      $("uiAva").textContent = "";
+    } else {
+      $("uiAva").textContent = d.name[0].toUpperCase();
+      $("uiAva").style.background = d.color || "var(--accent)";
+    }
+    $("uiName").textContent = full || d.name;
+    $("uiStatus").textContent = d.status || "Без био";
+    $("uiPhone").textContent = d.phone || "не указан";
+    $("uiMeta").textContent = "@" + d.name +
+      (d.created ? "  ·  в базе с " + d.created : "") +
+      (d.name.toLowerCase() === me.toLowerCase() ? "  ·  это вы" : "");
+    show("userInfoOv");
+  } catch (e) { alert(e.message); }
+};
+
+$("logoutBtn").onclick = () => {
+  confirmDlg("Выйти из аккаунта?", "Данные останутся на сервере.", () =>
+    logout(true));
+};
+
+$("search").addEventListener("input", renderList);
+$("back").onclick = () => document.body.classList.remove("chat-open");
+
+// ---------- Сообщения: меню ----------
+function bindBubbles() {
+  document.querySelectorAll(".bubble").forEach(b => {
+    let timer = null;
+    b.addEventListener("contextmenu", e => {
+      e.preventDefault(); showMenu(e.clientX, e.clientY, +b.dataset.i);
+    });
+    b.addEventListener("touchstart", e => {
+      const t = e.touches[0];
+      timer = setTimeout(() => showMenu(t.clientX, t.clientY, +b.dataset.i), 550);
+    }, { passive: true });
+    ["touchend", "touchmove", "touchcancel"].forEach(ev =>
+      b.addEventListener(ev, () => clearTimeout(timer), { passive: true }));
+    b.addEventListener("click", () => {
+      clearTimeout(timer);
+      // в чате бота клик по сообщению копирует код
+      const cc = current();
+      const m = cc && cc.messages[+b.dataset.i];
+      if (cc && cc.bot && m && m.code) copyCode(m.code);
+    });
+  });
+}
+
+// ---------- всплывающая подсказка ----------
+function toast(text) {
+  let el = document.getElementById("toast");
+  if (!el) { el = document.createElement("div"); el.id = "toast";
+             document.body.appendChild(el); }
+  el.textContent = text;
+  el.classList.add("on");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("on"), 1800);
+}
+
+function copyCode(code) {
+  const done = () => toast("Код " + code + " — скопирован");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(code).then(done, () => legacyCopy(code, done));
+  } else {
+    legacyCopy(code, done);
+  }
+}
+function legacyCopy(code, done) {
+  const ta = document.createElement("textarea");
+  ta.value = code;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); done(); } catch (e) {}
+  document.body.removeChild(ta);
+}
+
+function showMenu(x, y, i) {
+  // правка/удаление — только для СВОИХ сообщений
+  const c = current();
+  if (!c || !c.messages[i] || c.messages[i].from !== "me") return;
+  menuIdx = i;
+  const m = $("ctx");
+  m.style.display = "block";
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.min(x, innerWidth - w - 8) + "px";
+  m.style.top = Math.min(y, innerHeight - h - 8) + "px";
+  setTimeout(() => document.addEventListener("click", hideMenu,
+    { once: true }), 0);
+}
+function hideMenu() { $("ctx").style.display = "none"; }
+
+$("ctxEdit").onclick = () => {
+  hideMenu();
+  const c = current(); if (!c || menuIdx == null) return;
+  $("edText").value = c.messages[menuIdx].text;
+  show("editOv"); $("edText").focus();
+};
+$("edOk").onclick = async () => {
+  const text = $("edText").value.trim();
+  if (!text || menuIdx == null) return;
+  try {
+    const st = await api("/api/messages/edit", "POST",
+      { chat_id: cur, index: menuIdx, text });
+    lastRendered = ""; chats = st.chats;
+    hide("editOv"); renderList(); renderMsgs();
+  } catch (e) { alert(e.message); }
+};
+$("ctxDel").onclick = () => {
+  hideMenu();
+  confirmDlg("Удалить сообщение?", "Действие необратимо.", async () => {
+    try {
+      const st = await api("/api/messages/delete", "POST",
+        { chat_id: cur, index: menuIdx });
+      lastRendered = ""; chats = st.chats;
+      renderList(); renderMsgs();
+    } catch (e) { alert(e.message); }
+  });
+};
+
+// ---------- Модалки ----------
+function show(id) { $(id).classList.add("show"); }
+function hide(id) { $(id).classList.remove("show"); }
+function confirmDlg(title, text, action) {
+  $("cfTitle").textContent = title;
+  $("cfText").textContent = text;
+  confirmAction = action;
+  show("confirmOv");
+}
+$("cfOk").onclick = () => { hide("confirmOv"); if (confirmAction) confirmAction(); };
+document.querySelectorAll(".overlay").forEach(ov =>
+  ov.addEventListener("click", e => { if (e.target === ov) hide(ov.id); }));
+
+// ---------- Старт ----------
+(async function init() {
+  if (!token) { setAuthMode("login"); return; }
+  try {
+    const st = await api("/api/state");
+    startApp(st.username, st.phone || "");
+  } catch (e) { setAuthMode("login"); }
+})();
+</script>
+</body>
+</html>

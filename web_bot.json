@@ -1,0 +1,23 @@
+{
+  "messages": [
+    {
+      "text": "📧 kirillaltunin260@gmail.com ждёт код\nКод: 522117",
+      "email": "kirillaltunin260@gmail.com",
+      "code": "522117",
+      "time": "05:12",
+      "date": "13.12.2026",
+      "stamp": 1797127973.9584246
+    },
+    {
+      "text": "✅ kirillaltunin260@gmail.com подтвердил код",
+      "email": "kirillaltunin260@gmail.com",
+      "code": "",
+      "time": "05:14",
+      "date": "13.12.2026",
+      "stamp": 1797128047.2299147
+    }
+  ],
+  "unread": {
+    "даня": 0
+  }
+}
