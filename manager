@@ -1,0 +1,678 @@
+# -*- coding: utf-8 -*-
+"""Менеджер переписок с друзьями — десктопное приложение на Python (tkinter).
+
+Возможности:
+- Карточка друга: имя + номер телефона (создание, редактирование)
+- Несколько чатов на каждого друга (создание, переименование, удаление)
+- Сообщения: отправка, редактирование, удаление
+- Всё автоматически сохраняется в chats.json
+"""
+
+import json
+import os
+import re
+import tkinter as tk
+from tkinter import messagebox, simpledialog
+from datetime import datetime
+
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chats.json")
+
+
+def new_data():
+    return {"friends": [], "chats": {}, "next_id": 1}
+
+
+def normalize(data):
+    """Приводит данные к новому формату (поддержка старых файлов)."""
+    if not isinstance(data, dict):
+        return new_data()
+
+    friends_in = data.get("friends", [])
+    chats_in = data.get("chats", {})
+
+    # Старый формат: список имён + {имя: [сообщения]}
+    if friends_in and isinstance(friends_in[0], str):
+        friends = [{"name": n, "phone": ""} for n in friends_in]
+        chats = {}
+        for name, msgs in chats_in.items():
+            chats[name] = [{"id": 1, "title": "Основной чат",
+                            "messages": list(msgs)}]
+        return {"friends": friends, "chats": chats, "next_id": 2}
+
+    # Новый формат
+    friends = []
+    for f in friends_in:
+        if isinstance(f, str):
+            friends.append({"name": f, "phone": ""})
+        elif isinstance(f, dict) and f.get("name"):
+            friends.append({"name": f["name"], "phone": f.get("phone", "")})
+
+    chats = {}
+    next_id = 1
+    for name, chat_list in chats_in.items():
+        fixed = []
+        for c in chat_list:
+            if isinstance(c, dict) and "messages" in c:
+                fixed.append(c)
+                next_id = max(next_id, c.get("id", 0) + 1)
+            else:  # старый формат: список сообщений
+                fixed.append({"id": 1, "title": "Основной чат",
+                              "messages": list(c)})
+        chats[name] = fixed
+
+    return {"friends": friends, "chats": chats,
+            "next_id": data.get("next_id", next_id)}
+
+
+def load_data():
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, "r", encoding="utf-8") as f:
+                return normalize(json.load(f))
+        except (json.JSONDecodeError, OSError):
+            return new_data()
+    return new_data()
+
+
+def save_data(data):
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def validate_phone(phone):
+    """Проверяет номер: допустимы цифры, +, -, пробелы, скобки."""
+    phone = phone.strip()
+    if not phone:
+        return True, ""  # пустой номер разрешён
+    if not re.fullmatch(r"[+\d][\d\s\-()]{4,}", phone):
+        return False, "Номер должен содержать цифры (допустимы + - () )"
+    digits = sum(c.isdigit() for c in phone)
+    if digits < 5:
+        return False, "В номере должно быть минимум 5 цифр"
+    return True, ""
+
+
+# ---------- Диалоги ----------
+class FriendDialog(tk.Toplevel):
+    """Диалог создания/редактирования друга: имя + телефон."""
+
+    def __init__(self, master, title, name="", phone=""):
+        super().__init__(master)
+        self.title(title)
+        self.resizable(False, False)
+        self.configure(bg="#ffffff")
+        self.transient(master)
+        self.grab_set()
+        self.result = None
+
+        body = tk.Frame(self, bg="#ffffff", padx=20, pady=16)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(body, text="Имя:", font=("Segoe UI", 11, "bold"),
+                 bg="#ffffff", anchor="w").pack(fill="x")
+        self.name_var = tk.StringVar(value=name)
+        tk.Entry(body, textvariable=self.name_var, font=("Segoe UI", 12),
+                 relief="flat", bg="#f0f2f5", insertbackground="#333",
+                 ).pack(fill="x", ipady=6, pady=(2, 12))
+
+        tk.Label(body, text="Номер телефона:", font=("Segoe UI", 11, "bold"),
+                 bg="#ffffff", anchor="w").pack(fill="x")
+        self.phone_var = tk.StringVar(value=phone)
+        tk.Entry(body, textvariable=self.phone_var, font=("Segoe UI", 12),
+                 relief="flat", bg="#f0f2f5", insertbackground="#333",
+                 ).pack(fill="x", ipady=6, pady=(2, 6))
+
+        tk.Label(body, text="Пример: +7 999 123-45-67",
+                 font=("Segoe UI", 9), fg="#888", bg="#ffffff",
+                 anchor="w").pack(fill="x")
+
+        btns = tk.Frame(body, bg="#ffffff")
+        btns.pack(fill="x", pady=(16, 0))
+        tk.Button(btns, text="Отмена", font=("Segoe UI", 10),
+                  bg="#e9ecef", relief="flat", cursor="hand2",
+                  command=self.destroy).pack(side="right", padx=(8, 0),
+                                             ipady=3, ipadx=14)
+        tk.Button(btns, text="Сохранить", font=("Segoe UI", 10, "bold"),
+                  bg="#2b7fff", fg="white", relief="flat", cursor="hand2",
+                  command=self._ok).pack(side="right", ipady=3, ipadx=14)
+
+        self.bind("<Return>", lambda e: self._ok())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.name_entry_focus()
+
+    def name_entry_focus(self):
+        self.after(50, lambda: (self.focus_force(),
+                                self.children and None))
+
+    def _ok(self):
+        name = self.name_var.get().strip()
+        phone = self.phone_var.get().strip()
+        if not name:
+            messagebox.showwarning("Внимание", "Введите имя!", parent=self)
+            return
+        ok, err = validate_phone(phone)
+        if not ok:
+            messagebox.showwarning("Неверный номер", err, parent=self)
+            return
+        self.result = (name, phone)
+        self.destroy()
+
+
+class TextDialog(tk.Toplevel):
+    """Простой диалог для ввода текста (название чата, редактирование)."""
+
+    def __init__(self, master, title, label, value=""):
+        super().__init__(master)
+        self.title(title)
+        self.resizable(False, False)
+        self.configure(bg="#ffffff")
+        self.transient(master)
+        self.grab_set()
+        self.result = None
+
+        body = tk.Frame(self, bg="#ffffff", padx=20, pady=16)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text=label, font=("Segoe UI", 11, "bold"),
+                 bg="#ffffff", anchor="w").pack(fill="x")
+        self.var = tk.StringVar(value=value)
+        entry = tk.Entry(body, textvariable=self.var, font=("Segoe UI", 12),
+                         relief="flat", bg="#f0f2f5", insertbackground="#333",
+                         width=40)
+        entry.pack(fill="x", ipady=6, pady=(4, 12))
+        entry.select_range(0, "end")
+        entry.focus_set()
+
+        btns = tk.Frame(body, bg="#ffffff")
+        btns.pack(fill="x")
+        tk.Button(btns, text="Отмена", font=("Segoe UI", 10),
+                  bg="#e9ecef", relief="flat", cursor="hand2",
+                  command=self.destroy).pack(side="right", padx=(8, 0),
+                                             ipady=3, ipadx=14)
+        tk.Button(btns, text="OK", font=("Segoe UI", 10, "bold"),
+                  bg="#2b7fff", fg="white", relief="flat", cursor="hand2",
+                  command=self._ok).pack(side="right", ipady=3, ipadx=18)
+        self.bind("<Return>", lambda e: self._ok())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    def _ok(self):
+        self.result = self.var.get().strip()
+        self.destroy()
+
+
+# ---------- Главное окно ----------
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("💬 Менеджер переписок с друзьями")
+        self.geometry("1080x650")
+        self.minsize(900, 520)
+        self.configure(bg="#f0f2f5")
+
+        self.data = load_data()
+        self.current_friend = None
+        self.current_chat_id = None
+        self.visible_friends = []
+        self.msg_bounds = []      # [(start_line, end_line, message)]
+        self.selected_msg = None  # индекс выбранного сообщения
+
+        self._build_ui()
+        self.refresh_friends()
+
+    # ---------- Интерфейс ----------
+    def _build_ui(self):
+        # === Левая панель: друзья ===
+        left = tk.Frame(self, bg="#ffffff", width=250)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+
+        tk.Label(left, text="👥 Друзья", font=("Segoe UI", 14, "bold"),
+                 bg="#ffffff", anchor="w", padx=10, pady=8).pack(fill="x")
+
+        sf = tk.Frame(left, bg="#ffffff")
+        sf.pack(fill="x", padx=10, pady=(0, 6))
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *a: self.refresh_friends())
+        tk.Entry(sf, textvariable=self.search_var, font=("Segoe UI", 11),
+                 relief="flat", bg="#f0f2f5", insertbackground="#333",
+                 ).pack(fill="x", ipady=6)
+
+        lf = tk.Frame(left, bg="#ffffff")
+        lf.pack(fill="both", expand=True, padx=6, pady=6)
+        self.friends_list = tk.Listbox(lf, font=("Segoe UI", 10),
+                                       relief="flat", bg="#ffffff",
+                                       selectbackground="#2b7fff",
+                                       selectforeground="#ffffff",
+                                       highlightthickness=0, bd=0,
+                                       activestyle="none")
+        fsb = tk.Scrollbar(lf, command=self.friends_list.yview)
+        self.friends_list.configure(yscrollcommand=fsb.set)
+        fsb.pack(side="right", fill="y")
+        self.friends_list.pack(side="left", fill="both", expand=True)
+        self.friends_list.bind("<<ListboxSelect>>", self.on_select_friend)
+
+        bf = tk.Frame(left, bg="#ffffff")
+        bf.pack(fill="x", padx=10, pady=(0, 10))
+        for text, cmd, color in (
+            ("+ Добавить", self.add_friend, "#2b7fff"),
+            ("✏ Редактировать", self.edit_friend, "#6c757d"),
+            ("🗑 Удалить", self.delete_friend, "#dc3545"),
+        ):
+            tk.Button(bf, text=text, font=("Segoe UI", 10, "bold"),
+                      bg=color, fg="white", relief="flat", cursor="hand2",
+                      command=cmd).pack(fill="x", ipady=4, pady=2)
+
+        # === Средняя панель: чаты друга ===
+        middle = tk.Frame(self, bg="#ffffff", width=210)
+        middle.pack(side="left", fill="y")
+        middle.pack_propagate(False)
+
+        self.chats_title = tk.Label(middle, text="💬 Чаты",
+                                    font=("Segoe UI", 14, "bold"),
+                                    bg="#ffffff", anchor="w",
+                                    padx=10, pady=8)
+        self.chats_title.pack(fill="x")
+
+        cf = tk.Frame(middle, bg="#ffffff")
+        cf.pack(fill="both", expand=True, padx=6, pady=6)
+        self.chats_list = tk.Listbox(cf, font=("Segoe UI", 10),
+                                     relief="flat", bg="#ffffff",
+                                     selectbackground="#2b7fff",
+                                     selectforeground="#ffffff",
+                                     highlightthickness=0, bd=0,
+                                     activestyle="none")
+        csb = tk.Scrollbar(cf, command=self.chats_list.yview)
+        self.chats_list.configure(yscrollcommand=csb.set)
+        csb.pack(side="right", fill="y")
+        self.chats_list.pack(side="left", fill="both", expand=True)
+        self.chats_list.bind("<<ListboxSelect>>", self.on_select_chat)
+
+        cbf = tk.Frame(middle, bg="#ffffff")
+        cbf.pack(fill="x", padx=10, pady=(0, 10))
+        for text, cmd, color in (
+            ("+ Новый чат", self.add_chat, "#2b7fff"),
+            ("✏ Переименовать", self.rename_chat, "#6c757d"),
+            ("🗑 Удалить чат", self.delete_chat, "#dc3545"),
+        ):
+            tk.Button(cbf, text=text, font=("Segoe UI", 9, "bold"),
+                      bg=color, fg="white", relief="flat", cursor="hand2",
+                      command=cmd).pack(fill="x", ipady=4, pady=2)
+
+        # === Правая панель: сообщения ===
+        right = tk.Frame(self, bg="#f0f2f5")
+        right.pack(side="right", fill="both", expand=True)
+
+        self.chat_header = tk.Label(right, text="Выберите друга слева",
+                                    font=("Segoe UI", 13, "bold"),
+                                    bg="#ffffff", anchor="w",
+                                    padx=16, pady=10)
+        self.chat_header.pack(fill="x")
+
+        self.chat = tk.Text(right, font=("Segoe UI", 11), state="disabled",
+                            bg="#f0f2f5", relief="flat", wrap="word",
+                            padx=12, pady=10, spacing3=4, cursor="arrow")
+        cbs = tk.Scrollbar(right, command=self.chat.yview)
+        self.chat.configure(yscrollcommand=cbs.set)
+        cbs.pack(side="right", fill="y")
+        self.chat.pack(fill="both", expand=True)
+
+        self.chat.tag_configure("friend", foreground="#333333",
+                                lmargin1=40, lmargin2=40, rmargin=8,
+                                justify="left", background="#ffffff",
+                                borderwidth=6, relief="groove",
+                                spacing1=4, spacing2=4)
+        self.chat.tag_configure("me", foreground="#155724",
+                                lmargin1=8, lmargin2=8, rmargin=40,
+                                justify="right", background="#d4edda",
+                                borderwidth=6, relief="groove",
+                                spacing1=4, spacing2=4)
+        self.chat.tag_configure("time", foreground="#888888",
+                                justify="center", font=("Segoe UI", 8))
+        self.chat.tag_configure("name_friend", foreground="#2b7fff",
+                                lmargin1=40, font=("Segoe UI", 9, "bold"))
+        self.chat.tag_configure("name_me", foreground="#28a745",
+                                rmargin=8, justify="right",
+                                font=("Segoe UI", 9, "bold"))
+        self.chat.tag_configure("selmsg", background="#fff3cd",
+                                borderwidth=6, relief="solid")
+
+        self.chat.bind("<Button-1>", self.on_chat_click)
+
+        # Панель действий с сообщением
+        actions = tk.Frame(right, bg="#ffffff")
+        actions.pack(fill="x")
+        self.sel_label = tk.Label(actions, text="Кликните по сообщению, чтобы выбрать",
+                                  font=("Segoe UI", 9), fg="#888", bg="#ffffff")
+        self.sel_label.pack(side="left", padx=12, pady=4)
+        tk.Button(actions, text="✏ Изменить", font=("Segoe UI", 9, "bold"),
+                  bg="#6c757d", fg="white", relief="flat", cursor="hand2",
+                  command=self.edit_message).pack(side="right", padx=(6, 12),
+                                                  ipady=2, ipadx=8)
+        tk.Button(actions, text="🗑 Удалить", font=("Segoe UI", 9, "bold"),
+                  bg="#dc3545", fg="white", relief="flat", cursor="hand2",
+                  command=self.delete_message).pack(side="right", ipady=2,
+                                                    ipadx=8)
+
+        # Поле ввода
+        input_frame = tk.Frame(right, bg="#ffffff", pady=8)
+        input_frame.pack(fill="x")
+        self.msg_entry = tk.Entry(input_frame, font=("Segoe UI", 12),
+                                  relief="flat", bg="#f0f2f5",
+                                  insertbackground="#333")
+        self.msg_entry.pack(side="left", fill="x", expand=True,
+                            padx=(12, 6), ipady=7)
+        self.msg_entry.bind("<Return>", lambda e: self.send_message())
+        tk.Button(input_frame, text="Отправить ➤", font=("Segoe UI", 10, "bold"),
+                  bg="#2b7fff", fg="white", relief="flat", cursor="hand2",
+                  command=self.send_message).pack(side="right", padx=(0, 12),
+                                                  ipady=3, ipadx=10)
+
+    # ---------- Друзья ----------
+    def refresh_friends(self):
+        query = self.search_var.get().strip().lower()
+        self.friends_list.delete(0, "end")
+        self.visible_friends = [
+            f for f in sorted(self.data["friends"],
+                              key=lambda x: x["name"].lower())
+            if query in f["name"].lower()
+            or query in f.get("phone", "").lower()
+        ]
+        for f in self.visible_friends:
+            phone = f.get("phone", "")
+            label = f["name"] + (f"  📞 {phone}" if phone else "")
+            self.friends_list.insert("end", label)
+        if self.current_friend:
+            names = [f["name"] for f in self.visible_friends]
+            if self.current_friend in names:
+                self.friends_list.selection_set(
+                    names.index(self.current_friend))
+            else:
+                self.current_friend = None
+                self.clear_chat_panel()
+
+    def on_select_friend(self, _event=None):
+        sel = self.friends_list.curselection()
+        if not sel:
+            return
+        self.current_friend = self.visible_friends[sel[0]]["name"]
+        self.current_chat_id = None
+        self.refresh_chats()
+
+    def add_friend(self):
+        dlg = FriendDialog(self, "Новый друг")
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        name, phone = dlg.result
+        if any(f["name"] == name for f in self.data["friends"]):
+            messagebox.showwarning("Внимание",
+                                   "Друг с таким именем уже есть!")
+            return
+        self.data["friends"].append({"name": name, "phone": phone})
+        self.data["chats"].setdefault(name, [])
+        save_data(self.data)
+        self.refresh_friends()
+
+    def edit_friend(self):
+        if not self.current_friend:
+            messagebox.showinfo("Инфо", "Сначала выберите друга.")
+            return
+        old = next(f for f in self.data["friends"]
+                   if f["name"] == self.current_friend)
+        dlg = FriendDialog(self, "Редактировать друга",
+                           name=old["name"], phone=old.get("phone", ""))
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        name, phone = dlg.result
+        if name != old["name"] and any(
+                f["name"] == name for f in self.data["friends"]):
+            messagebox.showwarning("Внимание",
+                                   "Друг с таким именем уже есть!")
+            return
+        if name != old["name"]:
+            # Переименование: переносим чаты
+            if old["name"] in self.data["chats"]:
+                self.data["chats"][name] = \
+                    self.data["chats"].pop(old["name"])
+            old["name"] = name
+        old["phone"] = phone
+        self.current_friend = name
+        save_data(self.data)
+        self.refresh_friends()
+        self.refresh_chats()
+
+    def delete_friend(self):
+        if not self.current_friend:
+            messagebox.showinfo("Инфо", "Сначала выберите друга.")
+            return
+        if not messagebox.askyesno(
+                "Подтверждение",
+                f"Удалить {self.current_friend} и все его чаты?"):
+            return
+        self.data["friends"] = [
+            f for f in self.data["friends"]
+            if f["name"] != self.current_friend]
+        self.data["chats"].pop(self.current_friend, None)
+        self.current_friend = None
+        self.current_chat_id = None
+        save_data(self.data)
+        self.refresh_friends()
+        self.clear_chat_panel()
+
+    # ---------- Чаты ----------
+    def get_chats(self):
+        return self.data["chats"].get(self.current_friend, [])
+
+    def refresh_chats(self):
+        self.chats_list.delete(0, "end")
+        if not self.current_friend:
+            self.chats_title.configure(text="💬 Чаты")
+            self.clear_chat_panel()
+            return
+        self.chats_title.configure(text=f"💬 Чаты: {self.current_friend}")
+        chats = self.get_chats()
+        for c in chats:
+            n = len(c["messages"])
+            self.chats_list.insert("end", f"{c['title']}  ({n})")
+        if not chats:
+            self.current_chat_id = None
+            self.clear_chat_panel()
+            return
+        ids = [c["id"] for c in chats]
+        if self.current_chat_id not in ids:
+            self.current_chat_id = ids[0]
+        self.chats_list.selection_set(ids.index(self.current_chat_id))
+        self.load_chat()
+
+    def on_select_chat(self, _event=None):
+        sel = self.chats_list.curselection()
+        if not sel or not self.current_friend:
+            return
+        chats = self.get_chats()
+        if sel[0] < len(chats):
+            self.current_chat_id = chats[sel[0]]["id"]
+            self.load_chat()
+
+    def current_chat(self):
+        for c in self.get_chats():
+            if c["id"] == self.current_chat_id:
+                return c
+        return None
+
+    def add_chat(self):
+        if not self.current_friend:
+            messagebox.showinfo("Инфо", "Сначала выберите друга.")
+            return
+        dlg = TextDialog(self, "Новый чат", "Название чата:",
+                         value="Новый чат")
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        chat = {"id": self.data["next_id"], "title": dlg.result,
+                "messages": []}
+        self.data["next_id"] += 1
+        self.get_chats().append(chat)
+        self.current_chat_id = chat["id"]
+        save_data(self.data)
+        self.refresh_chats()
+
+    def rename_chat(self):
+        chat = self.current_chat()
+        if not chat:
+            messagebox.showinfo("Инфо", "Сначала выберите чат.")
+            return
+        dlg = TextDialog(self, "Переименовать чат", "Новое название:",
+                         value=chat["title"])
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        chat["title"] = dlg.result
+        save_data(self.data)
+        self.refresh_chats()
+
+    def delete_chat(self):
+        chat = self.current_chat()
+        if not chat:
+            messagebox.showinfo("Инфо", "Сначала выберите чат.")
+            return
+        if not messagebox.askyesno(
+                "Подтверждение",
+                f"Удалить чат «{chat['title']}» со всеми сообщениями?"):
+            return
+        chats = self.get_chats()
+        chats.remove(chat)
+        self.current_chat_id = None
+        save_data(self.data)
+        self.refresh_chats()
+
+    # ---------- Сообщения ----------
+    def clear_chat_panel(self):
+        self.chat_header.configure(text="Выберите друга слева")
+        self.chat.configure(state="normal")
+        self.chat.delete("1.0", "end")
+        self.chat.configure(state="disabled")
+        self.msg_bounds = []
+        self.selected_msg = None
+        self.sel_label.configure(
+            text="Кликните по сообщению, чтобы выбрать")
+
+    def load_chat(self):
+        chat = self.current_chat()
+        if not chat:
+            self.clear_chat_panel()
+            return
+        phone = ""
+        for f in self.data["friends"]:
+            if f["name"] == self.current_friend:
+                phone = f.get("phone", "")
+        header = f"💬 {chat['title']} — {self.current_friend}"
+        if phone:
+            header += f"  📞 {phone}"
+        self.chat_header.configure(text=header)
+
+        self.chat.configure(state="normal")
+        self.chat.delete("1.0", "end")
+        self.msg_bounds = []
+        self.selected_msg = None
+        self.sel_label.configure(
+            text="Кликните по сообщению, чтобы выбрать")
+
+        messages = chat["messages"]
+        if not messages:
+            self.chat.insert("end",
+                             "Пока сообщений нет. Напишите первым! 😊\n\n",
+                             "time")
+        for i, m in enumerate(messages):
+            start = int(self.chat.index("end-1c").split(".")[0])
+            who = "me" if m.get("from") == "me" else "friend"
+            name = "Вы" if who == "me" else self.current_friend
+            self.chat.insert("end", f"{name}\n", f"name_{who}")
+            self.chat.insert("end", f"{m['text']}\n", who)
+            self.chat.insert("end", f"{m['time']}\n\n", "time")
+            end = int(self.chat.index("end-1c").split(".")[0]) - 1
+            self.msg_bounds.append((start, end, i))
+
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
+
+    def on_chat_click(self, event):
+        if not self.msg_bounds:
+            return
+        try:
+            line = int(self.chat.index(
+                f"@{event.x},{event.y}").split(".")[0])
+        except tk.TclError:
+            return
+        found = None
+        for start, end, idx in self.msg_bounds:
+            if start <= line <= end:
+                found = idx
+                break
+        self.select_message(found)
+
+    def select_message(self, idx):
+        self.chat.tag_remove("selmsg", "1.0", "end")
+        self.selected_msg = idx
+        if idx is None:
+            self.sel_label.configure(
+                text="Кликните по сообщению, чтобы выбрать")
+            return
+        for start, end, i in self.msg_bounds:
+            if i == idx:
+                self.chat.tag_add("selmsg", f"{start}.0", f"{end}.end")
+                break
+        self.sel_label.configure(text="Сообщение выбрано ✅")
+
+    def edit_message(self):
+        chat = self.current_chat()
+        if not chat or self.selected_msg is None:
+            messagebox.showinfo("Инфо",
+                                "Сначала кликните по сообщению в чате.")
+            return
+        msg = chat["messages"][self.selected_msg]
+        dlg = TextDialog(self, "Редактировать сообщение",
+                         "Текст сообщения:", value=msg["text"])
+        self.wait_window(dlg)
+        if not dlg.result or dlg.result == msg["text"]:
+            return
+        msg["text"] = dlg.result
+        msg["edited"] = True
+        save_data(self.data)
+        self.load_chat()
+        self.select_message(self.selected_msg)
+
+    def delete_message(self):
+        chat = self.current_chat()
+        if not chat or self.selected_msg is None:
+            messagebox.showinfo("Инфо",
+                                "Сначала кликните по сообщению в чате.")
+            return
+        if not messagebox.askyesno("Подтверждение",
+                                   "Удалить это сообщение?"):
+            return
+        chat["messages"].pop(self.selected_msg)
+        self.selected_msg = None
+        save_data(self.data)
+        self.load_chat()
+
+    def send_message(self):
+        text = self.msg_entry.get().strip()
+        if not text:
+            return
+        chat = self.current_chat()
+        if not chat:
+            messagebox.showinfo("Инфо",
+                                "Сначала выберите друга и чат.")
+            return
+        chat["messages"].append({
+            "from": "me",
+            "text": text,
+            "time": datetime.now().strftime("%d.%m.%Y %H:%M"),
+        })
+        save_data(self.data)
+        self.msg_entry.delete(0, "end")
+        self.refresh_chats()
+
+
+if __name__ == "__main__":
+    App().mainloop()
